@@ -306,6 +306,7 @@ public sealed partial class MainWindow : Window
                 lastFreezeError = error;
                 status.Text = Loc.F("Freezer stopped: {0}", error);
             }
+            FocusAutoTick();
         };
         RegisterClubs();
         staffScreen = AddScreen(host => new StaffScreen(host, this) { ClearUndo = () => staffMoveUndo.Clear() });

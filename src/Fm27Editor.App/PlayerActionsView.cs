@@ -458,7 +458,7 @@ public sealed partial class MainWindow
             panel.Children.Add(match);
         }
         AddDevelopmentSpeed(panel, player, isSquadMode, getSelectedPlayers, onStatus, onApplied, ActionBtn);
-        if (!isSquadMode) AddFocusAttributes(panel, player, onStatus);
+        AddFocusAttributes(panel, player, isSquadMode, getSelectedPlayers, onStatus);
 
         var card = UiKit.Card(isSquadMode ? "Presets" : "Tools", panel);
         card.Width = ToolGrid.ToolsWidth;
