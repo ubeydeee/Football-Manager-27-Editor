@@ -384,7 +384,10 @@ public sealed partial class MainWindow
                 if (filter.SelectedIndex == 0 && text.Length > 0)
                     found = found.Where(p => p.DisplayName.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
                                              p.ClubName.Contains(text, StringComparison.CurrentCultureIgnoreCase));
-                var listed = found.Where(p => p.Id is not null).OrderBy(p => p.DisplayName, StringComparer.CurrentCulture).ToList();
+                // The list read at Load Game is older; show the current CA of the players on screen.
+                var listed = found.Where(p => p.Id is not null)
+                    .Select(p => filter.SelectedIndex != 0 && session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p)
+                    .OrderBy(p => p.DisplayName, StringComparer.CurrentCulture).ToList();
                 if (filter.SelectedIndex == 2) listed = listed.OrderByDescending(p => p.PotentialAbility).ToList();
                 peopleIds.Clear();
                 peopleIds.AddRange(listed.Select(p => p.Id!.Value));
