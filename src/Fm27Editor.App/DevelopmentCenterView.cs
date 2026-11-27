@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -81,6 +82,147 @@ public sealed partial class MainWindow
             result.Add((points, points * StepCost(player, step)));
         }
         return result;
+    }
+
+    sealed class FocusProjection
+    {
+        public required byte[] Raw;
+        public required byte[] Positions;
+        public Dictionary<string, int> Values = [];
+    }
+
+    sealed record RoleChoice(RoleDefinition Role, string Text)
+    {
+        public override string ToString() => Text;
+    }
+
+    static void SetProjected(FocusProjection projection, string key, int value, int scale)
+    {
+        projection.Values[key] = value;
+        if (key.StartsWith("A:", StringComparison.Ordinal))
+            projection.Raw[(int)Enum.Parse<PlayerAttribute>(key[2..])] = (byte)Math.Clamp(value * scale, 1, 100);
+        else if (key.StartsWith("M:", StringComparison.Ordinal))
+            projection.Positions[(int)Enum.Parse<PlayerPosition>(key[2..])] = (byte)Math.Clamp(value, 1, 20);
+    }
+
+    /// <summary>The player as he would be once the steps from <paramref name="from"/> on are given.</summary>
+    static FocusProjection Project(PlayerRecord player, IReadOnlyList<FocusStep> steps, int from)
+    {
+        var projection = new FocusProjection { Raw = (byte[])player.RawAttributes.Clone(), Positions = (byte[])player.Positions.Clone() };
+        int scale = Math.Max(1, player.AttributeScale);
+        for (int i = from; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            int value = projection.Values.TryGetValue(step.Key, out int known) ? known : FocusValue(player, step.Key);
+            int goal = step.Target > 0 ? Math.Clamp(step.Target, 1, 20) : 20;
+            int points = step.Target > 0 ? Math.Max(0, goal - value) : value < 20 ? 1 : 0;
+            if (points > 0) SetProjected(projection, step.Key, value + points, scale);
+        }
+        return projection;
+    }
+
+    /// <summary>The editor's role score: average of the primary attributes × 3 plus average of the secondary ones × 2 (out of 100).</summary>
+    static double RoleScoreOf(RoleDefinition role, PlayerRecord player, FocusProjection? projection)
+    {
+        int Value(PlayerAttribute attribute) =>
+            projection is not null && projection.Values.TryGetValue("A:" + attribute, out int v) ? v : player.Attribute(attribute);
+        return role.Primary.Average(a => (double)Value(a)) * 3 + role.Secondary.Average(a => (double)Value(a)) * 2;
+    }
+
+    static IEnumerable<RoleDefinition> RolesFor(PlayerRecord player) =>
+        player.Position(PlayerPosition.Goalkeeper) >= 15
+            ? RoleScores.All.Where(r => r.Group == RoleGroup.Goalkeeper)
+            : RoleScores.All.Where(r => r.Group != RoleGroup.Goalkeeper);
+
+    static (RoleDefinition Role, double Score) BestRoleOf(PlayerRecord player, FocusProjection? projection) =>
+        RolesFor(player).Select(r => (r, RoleScoreOf(r, player, projection))).MaxBy(x => x.Item2);
+
+    /// <summary>
+    /// Spends <paramref name="budget"/> CA on the role's attributes, each time on the point that raises the role score the most
+    /// per CA it costs this player.
+    /// </summary>
+    List<FocusStep> BuildRolePlan(PlayerRecord player, RoleDefinition role, double budget, FocusProjection projection)
+    {
+        var settings = Store().Settings;
+        int scale = Math.Max(1, player.AttributeScale);
+        var candidates = role.Primary.Concat(role.Secondary).Distinct().ToList();
+        var result = new List<FocusStep>();
+        double spent = 0;
+        for (int guard = 0; guard < 300; guard++)
+        {
+            string? bestKey = null;
+            double bestRatio = 0, bestCost = 0;
+            int bestValue = 0;
+            foreach (var attribute in candidates)
+            {
+                string key = "A:" + attribute;
+                int value = projection.Values.TryGetValue(key, out int known) ? known : player.Attribute(attribute);
+                if (value >= 20) continue;
+                double gain = (role.Primary.Contains(attribute) ? 3.0 / role.Primary.Length : 0) +
+                              (role.Secondary.Contains(attribute) ? 2.0 / role.Secondary.Length : 0);
+                double raw = FocusCostRaw(projection.Raw, projection.Positions, scale, key);
+                double cost = raw < 0 ? Math.Max(0.1, settings.NoRcaCa) : Math.Max(Math.Max(0.1, settings.MinAutoCa), raw);
+                if (gain / cost > bestRatio) { bestRatio = gain / cost; bestKey = key; bestCost = cost; bestValue = value; }
+            }
+            if (bestKey is null || spent + bestCost > budget + 1e-9) break;
+            result.Add(new FocusStep { Key = bestKey });
+            spent += bestCost;
+            SetProjected(projection, bestKey, bestValue + 1, scale);
+        }
+        return result;
+    }
+
+    static List<(DateOnly Date, int Ca)> ParseHistory(FocusPlan plan)
+    {
+        var points = new List<(DateOnly Date, int Ca)>();
+        foreach (var entry in plan.History)
+        {
+            var parts = entry.Split('|');
+            if (parts.Length == 2 && DateOnly.TryParseExact(parts[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+                && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ca))
+                points.Add((date, ca));
+        }
+        return points;
+    }
+
+    static string FinishEstimate(FocusPlan plan, double need, int left)
+    {
+        if (plan.Steps.Count == 0) return "";
+        if (plan.Done >= plan.Steps.Count) return "Plan tamamlandı.";
+        var points = ParseHistory(plan);
+        if (points.Count < 2) return "Bitiş tahmini: plan çalıştıkça birkaç haftalık veri toplanınca hesaplanır.";
+        var last = points[^1];
+        var window = points.Where(x => x.Date >= last.Date.AddDays(-120)).ToList();
+        int days = last.Date.DayNumber - window[0].Date.DayNumber;
+        int gained = last.Ca - window[0].Ca;
+        if (days < 14) return "Bitiş tahmini: en az 2 haftalık veri gerekiyor.";
+        if (gained <= 0) return $"Son {days} günde CA artmadı; bu hızla plan ilerlemez.";
+        double perDay = gained / (double)days;
+        var finish = last.Date.AddDays((int)Math.Ceiling(Math.Min(need, left) / perDay));
+        return $"Tahmini bitiş: {finish.ToString("MMMM yyyy", CultureInfo.GetCultureInfo("tr-TR"))} (son {days} günde +{gained} CA)." +
+               (need > left ? " PA'ya daha önce ulaşacağı için son adımlar kalabilir." : "");
+    }
+
+    static Control HistoryChart(FocusPlan plan)
+    {
+        const double width = 560, height = 72;
+        var canvas = new Canvas { Width = width, Height = height, Background = UiKit.SurfaceInput, HorizontalAlignment = HorizontalAlignment.Left };
+        var points = ParseHistory(plan);
+        if (points.Count < 2)
+        {
+            canvas.Children.Add(new TextBlock { Text = "CA grafiği plan çalıştıkça oluşur.", Foreground = UiKit.TextMuted, FontSize = 12, Margin = new Thickness(8) });
+            return canvas;
+        }
+        int min = points.Min(x => x.Ca), max = Math.Max(points.Max(x => x.Ca), min + 1);
+        int first = points[0].Date.DayNumber, last = Math.Max(points[^1].Date.DayNumber, first + 1);
+        canvas.Children.Add(new Avalonia.Controls.Shapes.Polyline
+        {
+            Stroke = DevPurple, StrokeThickness = 2,
+            Points = points.Select(x => new Point(6 + (x.Date.DayNumber - first) * (width - 12) / (last - first),
+                height - 8 - (x.Ca - min) * (height - 22) / (max - min))).ToList(),
+        });
+        canvas.Children.Add(new TextBlock { Text = $"CA {min} → {points[^1].Ca}", Foreground = UiKit.TextMuted, FontSize = 11.5, Margin = new Thickness(6, 2) });
+        return canvas;
     }
 
     void ShowDevelopmentCenter(int? selectId)
@@ -212,7 +354,15 @@ public sealed partial class MainWindow
         var target = new TextBox { Watermark = "+1", Width = 64 };
         ToolTip.SetTip(target, "Boş: tek +1. Sayı: özellik bu değere ulaşana kadar +1 (ör. 15).");
         var count = new TextBox { Text = "1", Width = 56 };
-        var template = new ComboBox { ItemsSource = FocusTemplates.Select(t => t.Name).ToList(), SelectedIndex = 0, Width = 250 };
+        var template = new ComboBox { ItemsSource = AllTemplates(), SelectedIndex = 0, Width = 250 };
+        var templateName = new TextBox { Watermark = "Şablon adı", Width = 170 };
+        var roleBox = new ComboBox { Width = 460, MaxDropDownHeight = 420 };
+        var roleBudget = new TextBox { Watermark = "boşta kalan", Width = 100 };
+        ToolTip.SetTip(roleBudget, "Bu role kaç CA harcansın. Boş: planda boşta kalan CA'nın hepsi.");
+        var projection = DevText("", 12.5, UiKit.TextSecondary);
+        var finishText = DevText("", 12.5, UiKit.TextSecondary, true);
+        var chartHost = new ContentControl();
+        int? roleFilledFor = null;
         var rounds = new TextBox { Text = "2", Width = 56 };
         ToolTip.SetTip(rounds, "Şablondaki özellikler sırayla kaç tur eklensin.");
 
@@ -378,6 +528,35 @@ public sealed partial class MainWindow
             FillChoices(p);
             FillAttributes(p);
             UpdatePreview();
+            if (roleFilledFor != id)
+            {
+                roleFilledFor = id;
+                roleBox.ItemsSource = RolesFor(p).Select(r => (r, Score: RoleScoreOf(r, p, null))).OrderByDescending(x => x.Score)
+                    .Select(x => new RoleChoice(x.r, $"{x.r.Code}  {x.r.Name}   ·   {x.Score:0.0}")).ToList();
+                roleBox.SelectedIndex = 0;
+            }
+            finishText.Text = FinishEstimate(plan, planNeed, planLeft);
+            chartHost.Content = HistoryChart(plan);
+            UpdateProjection();
+        }
+
+        void UpdateProjection()
+        {
+            if (selected is null || Plan() is not { } plan) { projection.Text = ""; return; }
+            var p = selected;
+            var after = Project(p, plan.Steps, plan.Done);
+            int rcaNow = RcaCalculator.Calculate(p), rcaAfter = RcaCalculator.Calculate(after.Raw, after.Positions);
+            var bestNow = BestRoleOf(p, null);
+            var bestAfter = BestRoleOf(p, after);
+            var changes = after.Values.Where(kv => kv.Value != FocusValue(p, kv.Key))
+                .Select(kv => $"{FocusName(kv.Key)} {FocusValue(p, kv.Key)}→{kv.Value}").ToList();
+            string roleLine = roleBox.SelectedItem is RoleChoice rc
+                ? $"\nSeçili rol {rc.Role.Code}: {RoleScoreOf(rc.Role, p, null):0.0} → {RoleScoreOf(rc.Role, p, after):0.0}" : "";
+            projection.Text = changes.Count == 0
+                ? $"Kalan adım yok. En iyi rol şimdi: {bestNow.Role.Code} {bestNow.Score:0.0}{roleLine}"
+                : $"Plan bitince önerilen CA: {rcaNow} → {rcaAfter}\n" +
+                  $"En iyi rol: {bestNow.Role.Code} {bestNow.Score:0.0} → {bestAfter.Role.Code} {bestAfter.Score:0.0}{roleLine}\n" +
+                  $"Değişenler: {string.Join(", ", changes)}";
         }
 
         void UpdatePreview()
@@ -409,8 +588,8 @@ public sealed partial class MainWindow
             }
             if (template.SelectedIndex >= 0 && int.TryParse(rounds.Text, out int r) && r >= 1 && r <= 10)
             {
-                var keys = FocusTemplates[template.SelectedIndex].Keys;
-                var candidate = Enumerable.Range(0, r).SelectMany(_ => keys).Select(k => new FocusStep { Key = k, Ca = cost }).ToList();
+                if (template.SelectedItem is not FocusTemplateItem chosenTemplate) return;
+                var candidate = ExpandTemplate(chosenTemplate, r, cost).ToList();
                 var est = EstimateSteps(selected, candidate, 0, new Dictionary<string, int>(planValues));
                 templatePreview.Text = Summary(est, "Bu şablon");
                 templatePreview.Foreground = planLeft - planNeed - est.Sum(e => e.Cost) >= 0 ? UiKit.TextSecondary : UiKit.Brush("#EF4444");
@@ -449,6 +628,7 @@ public sealed partial class MainWindow
         target.TextChanged += (_, _) => UpdatePreview();
         count.TextChanged += (_, _) => UpdatePreview();
         rounds.TextChanged += (_, _) => UpdatePreview();
+        roleBox.SelectionChanged += (_, _) => UpdateProjection();
         search.TextChanged += (_, _) => FillPeople();
 
         void Changed() { SaveFocus(); RefreshSelected(); FillPeople(); }
@@ -472,10 +652,55 @@ public sealed partial class MainWindow
             if (Plan() is not { } plan || template.SelectedIndex < 0) return;
             if (ParseStepCa(ca.Text) is not { } cost) { FocusSay("CA boş/oto ya da 1-50 arası bir sayı olmalı."); return; }
             if (!int.TryParse(rounds.Text, out int times) || times < 1 || times > 10) { FocusSay("Tur 1 ile 10 arasında olmalı."); return; }
-            var keys = FocusTemplates[template.SelectedIndex].Keys;
-            plan.Steps.AddRange(Enumerable.Range(0, times).SelectMany(_ => keys).Select(k => new FocusStep { Key = k, Ca = cost }));
+            if (template.SelectedItem is not FocusTemplateItem chosenTemplate) return;
+            plan.Steps.AddRange(ExpandTemplate(chosenTemplate, times, cost));
             Changed();
         });
+
+        void ReloadTemplates(string? select)
+        {
+            var all = AllTemplates();
+            template.ItemsSource = all;
+            template.SelectedIndex = select is null ? 0 : Math.Max(0, all.FindIndex(x => x.Custom && x.Name == select));
+        }
+        var saveTemplate = FocusButton("Planı şablon kaydet", () =>
+        {
+            if (Plan() is not { } plan || plan.Steps.Count == 0) { FocusSay("Kaydedilecek adım yok."); return; }
+            var templateTitle = templateName.Text?.Trim() ?? "";
+            if (templateTitle.Length == 0) { FocusSay("Şablona bir ad ver."); return; }
+            Store().Templates.RemoveAll(t => t.Name == templateTitle);
+            Store().Templates.Add(new FocusCustomTemplate
+            {
+                Name = templateTitle,
+                Steps = plan.Steps.Select(st => new FocusStep { Key = st.Key, Ca = st.Ca, Target = st.Target }).ToList(),
+            });
+            SaveFocus();
+            ReloadTemplates(templateTitle);
+            FocusSay($"Şablon kaydedildi: {templateTitle}. Listede ★ ile görünür.");
+        });
+        var deleteTemplate = FocusButton("Şablonu sil", () =>
+        {
+            if (template.SelectedItem is not FocusTemplateItem { Custom: true } chosenTemplate)
+            { FocusSay("Yalnızca kendi kaydettiğin şablonlar (★) silinebilir."); return; }
+            Store().Templates.RemoveAll(t => t.Name == chosenTemplate.Name);
+            SaveFocus();
+            ReloadTemplates(null);
+        });
+        var makeRolePlan = FocusButton("Bu role göre plan oluştur", () =>
+        {
+            if (Plan() is not { } plan || selected is null || roleBox.SelectedItem is not RoleChoice rc) { FocusSay("Önce bir rol seç."); return; }
+            var budgetText = (roleBudget.Text ?? "").Trim().Replace(',', '.');
+            double budget;
+            if (budgetText.Length == 0) budget = Math.Max(0, planLeft - planNeed);
+            else if (!double.TryParse(budgetText, NumberStyles.Float, CultureInfo.InvariantCulture, out budget) || budget <= 0)
+            { FocusSay("CA bütçesi pozitif bir sayı olmalı."); return; }
+            var added = BuildRolePlan(selected, rc.Role, budget, Project(selected, plan.Steps, plan.Done));
+            if (added.Count == 0) { FocusSay("Bu bütçeyle eklenecek adım yok (bütçe yetersiz ya da rol özellikleri 20)."); return; }
+            plan.Steps.AddRange(added);
+            Changed();
+            FocusSay($"{rc.Role.Code} için {added.Count} adım eklendi (yaklaşık {budget:0.0} CA).");
+        });
+        makeRolePlan.Classes.Add("accent");
 
         void Move(int by)
         {
@@ -577,6 +802,14 @@ public sealed partial class MainWindow
         addBody.Children.Add(FocusRow(FocusLabel("Şablon"), template));
         addBody.Children.Add(FocusRow(FocusLabel("Tur"), rounds, addTemplate));
         addBody.Children.Add(templatePreview);
+        addBody.Children.Add(FocusRow(templateName, saveTemplate, deleteTemplate));
+
+        var roleBody = new StackPanel { Spacing = 8 };
+        roleBody.Children.Add(FocusRow(FocusLabel("Rol"), roleBox));
+        roleBody.Children.Add(FocusRow(FocusLabel("CA bütçesi"), roleBudget, makeRolePlan));
+        roleBody.Children.Add(projection);
+        roleBody.Children.Add(finishText);
+        roleBody.Children.Add(chartHost);
 
         var attributesBody = new StackPanel { Spacing = 6 };
         attributesBody.Children.Add(DevText("Sayı: şu anki değer. Sağdaki küçük rakam: +1 puanın bu oyuncuya maliyeti (CA). Turuncu olanlar mevkisi için en önemliler.", 12, UiKit.TextMuted));
@@ -591,6 +824,7 @@ public sealed partial class MainWindow
         columns.Children.Add(planCard);
         columns.Children.Add(addCard);
         detail.Children.Add(columns);
+        detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
 
         var leftPanel = new DockPanel { Margin = new Thickness(12), LastChildFill = true };

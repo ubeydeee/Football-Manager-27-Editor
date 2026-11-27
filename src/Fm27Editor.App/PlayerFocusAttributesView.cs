@@ -35,6 +35,19 @@ public sealed partial class MainWindow
         public string LastDate { get; set; } = "";
         public string LastGiven { get; set; } = "";
         public string Note { get; set; } = "";
+        // "yyyy-MM-dd|CA" once per game day while the plan runs; used for the finish estimate and the chart.
+        public List<string> History { get; set; } = [];
+    }
+
+    sealed class FocusCustomTemplate
+    {
+        public string Name { get; set; } = "";
+        public List<FocusStep> Steps { get; set; } = [];
+    }
+
+    sealed record FocusTemplateItem(string Name, IReadOnlyList<FocusStep> Steps, bool Custom)
+    {
+        public override string ToString() => Custom ? $"★ {Name}" : Name;
     }
 
     sealed class FocusSettings
@@ -53,6 +66,7 @@ public sealed partial class MainWindow
     {
         public Dictionary<int, FocusPlan> Plans { get; set; } = [];
         public FocusSettings Settings { get; set; } = new();
+        public List<FocusCustomTemplate> Templates { get; set; } = [];
     }
 
     sealed class FocusShare
@@ -100,7 +114,22 @@ public sealed partial class MainWindow
         new("P:Pressure", "Karakter: Baskıyla Başa Çıkma"), new("P:Temperament", "Karakter: Mizaç"),
         new("P:Loyalty", "Karakter: Sadakat"), new("P:Adaptability", "Karakter: Uyum Sağlama"),
         new("P:Sportsmanship", "Karakter: Sportmenlik"), new("P:Controversy", "Karakter: Tartışma Yaratma (artması kötü)"),
+        new("M:Goalkeeper", "Mevki: Kaleci"), new("M:DefenderLeft", "Mevki: Sol Bek"), new("M:DefenderCentral", "Mevki: Stoper"),
+        new("M:DefenderRight", "Mevki: Sağ Bek"), new("M:WingBackLeft", "Mevki: Sol Kanat Bek"), new("M:WingBackRight", "Mevki: Sağ Kanat Bek"),
+        new("M:DefensiveMidfielder", "Mevki: Defansif Orta Saha"), new("M:MidfielderLeft", "Mevki: Sol Orta Saha"),
+        new("M:MidfielderCentral", "Mevki: Merkez Orta Saha"), new("M:MidfielderRight", "Mevki: Sağ Orta Saha"),
+        new("M:AttackingMidLeft", "Mevki: Sol Kanat (OOS)"), new("M:AttackingMidCentral", "Mevki: Ofansif Orta Saha"),
+        new("M:AttackingMidRight", "Mevki: Sağ Kanat (OOS)"), new("M:Striker", "Mevki: Forvet"),
     ];
+
+    List<FocusTemplateItem> AllTemplates() =>
+        FocusTemplates.Select(t => new FocusTemplateItem(t.Name, t.Keys.Select(k => new FocusStep { Key = k }).ToList(), false))
+            .Concat(Store().Templates.Select(t => new FocusTemplateItem(t.Name, t.Steps, true))).ToList();
+
+    /// <summary>Built-in templates take the CA box; saved templates keep the CA and target of their own steps.</summary>
+    static IEnumerable<FocusStep> ExpandTemplate(FocusTemplateItem template, int rounds, int ca) =>
+        Enumerable.Range(0, rounds).SelectMany(_ => template.Steps).Select(s =>
+            new FocusStep { Key = s.Key, Target = s.Target, Ca = template.Custom ? s.Ca : ca });
 
     static readonly (string Name, string[] Keys)[] FocusTemplates =
     [
@@ -188,17 +217,29 @@ public sealed partial class MainWindow
     /// How much recommended CA one more point of the attribute costs for this player (his best position), averaged over
     /// four points so the answer has decimals. -1 when the attribute does not count.
     /// </summary>
-    static double FocusCost(PlayerRecord player, string key)
+    static double FocusCost(PlayerRecord player, string key) =>
+        FocusCostRaw(player.RawAttributes, player.Positions, player.AttributeScale, key);
+
+    /// <summary>The same cost on attribute and position arrays, so a projected player can be priced too.</summary>
+    static double FocusCostRaw(byte[] rawAttributes, byte[] positions, int attributeScale, string key)
     {
+        int now = RcaCalculator.Calculate(rawAttributes, positions);
+        if (key.StartsWith("M:", StringComparison.Ordinal))
+        {
+            int slot = (int)Enum.Parse<PlayerPosition>(key[2..]);
+            var moved = (byte[])positions.Clone();
+            moved[slot] = (byte)Math.Min(20, moved[slot] + 4);
+            int gained = moved[slot] - positions[slot];
+            return gained <= 0 ? 0 : Math.Max(0, (RcaCalculator.Calculate(rawAttributes, moved) - now) / (double)gained);
+        }
         int index = FocusRcaIndex(key);
         if (index < 0) return -1;
-        int scale = Math.Max(1, player.AttributeScale);
-        int now = RcaCalculator.Calculate(player.RawAttributes, player.Positions);
-        var raw = (byte[])player.RawAttributes.Clone();
+        int scale = Math.Max(1, attributeScale);
+        var raw = (byte[])rawAttributes.Clone();
         raw[index] = (byte)Math.Min(100, raw[index] + 4 * scale);
-        int points = (raw[index] - player.RawAttributes[index] + scale - 1) / scale;
+        int points = (raw[index] - rawAttributes[index] + scale - 1) / scale;
         if (points <= 0) return 0;
-        int up = RcaCalculator.Calculate(raw, player.Positions);
+        int up = RcaCalculator.Calculate(raw, positions);
         return Math.Max(0, (up - now) / (double)points);
     }
 
@@ -212,9 +253,12 @@ public sealed partial class MainWindow
 
     static string CostText(double cost) => cost < 0 ? "CA'ya etkisi yok" : $"+1 ≈ {cost:0.0} CA";
 
-    static int FocusValue(PlayerRecord player, string key) => key[0] == 'P'
-        ? player.PersonalityValue(Enum.Parse<PersonalityAttribute>(key[2..]))
-        : player.Attribute(Enum.Parse<PlayerAttribute>(key[2..]));
+    static int FocusValue(PlayerRecord player, string key) => key[0] switch
+    {
+        'P' => player.PersonalityValue(Enum.Parse<PersonalityAttribute>(key[2..])),
+        'M' => player.Position(Enum.Parse<PlayerPosition>(key[2..])),
+        _ => player.Attribute(Enum.Parse<PlayerAttribute>(key[2..])),
+    };
 
     void FocusWrite(PlayerRecord player, string key, int value)
     {
@@ -223,6 +267,7 @@ public sealed partial class MainWindow
         backend.Edits.Execute("Player", player.DisplayName, "Focus attribute", () =>
         {
             if (key[0] == 'P') session.Writer.SetPersonality(player, Enum.Parse<PersonalityAttribute>(name), value);
+            else if (key[0] == 'M') session.Writer.SetPosition(player, Enum.Parse<PlayerPosition>(name), value);
             else session.Writer.SetAttribute(player, Enum.Parse<PlayerAttribute>(name), value);
         });
     }
@@ -315,7 +360,13 @@ public sealed partial class MainWindow
         if (session.ReadGameDate() is { } date)
         {
             string text = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            if (text != plan.LastDate) { plan.LastDate = text; changed = true; }
+            if (text != plan.LastDate)
+            {
+                plan.LastDate = text;
+                plan.History.Add($"{text}|{now.CurrentAbility}");
+                if (plan.History.Count > 800) plan.History.RemoveRange(0, plan.History.Count - 800);
+                changed = true;
+            }
         }
         if (now.CurrentAbility > plan.HighestCa)
         {
@@ -503,7 +554,8 @@ public sealed partial class MainWindow
         var targets = players.Where(p => p.Id is not null).ToList();
         if (targets.Count == 0) { FocusSay("Önce kadroda oyuncuları işaretle."); return; }
 
-        var template = new ComboBox { ItemsSource = FocusTemplates.Select(t => t.Name).ToList(), SelectedIndex = 0, Width = 260 };
+        var templates = AllTemplates();
+        var template = new ComboBox { ItemsSource = templates, SelectedIndex = 0, Width = 260 };
         var rounds = new TextBox { Text = "2", Width = 60 };
         var ca = new TextBox { Watermark = "oto", Width = 70 };
         var speed = new TextBox { Watermark = "boş = değiştirme", Width = 140 };
@@ -517,7 +569,7 @@ public sealed partial class MainWindow
             var text = speed.Text?.Trim() ?? "";
             if (text.Length > 0 && (ParseSpeed(text) is not { } m || m != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(m)))
             { FocusSay("Hız 1.1 ile 20 arasında olmalı (1 = normal)."); return; }
-            var keys = FocusTemplates[Math.Max(0, template.SelectedIndex)].Keys;
+            var chosenTemplate = templates[Math.Max(0, template.SelectedIndex)];
             int done = 0;
             var failed = new List<string>();
             foreach (var player in targets)
@@ -530,7 +582,7 @@ public sealed partial class MainWindow
                         focusRunning.Remove(player.Id.Value);
                         plan.Steps.Clear(); plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = "";
                     }
-                    plan.Steps.AddRange(Enumerable.Range(0, times).SelectMany(_ => keys).Select(k => new FocusStep { Key = k, Ca = cost }));
+                    plan.Steps.AddRange(ExpandTemplate(chosenTemplate, times, cost));
                     if (text.Length > 0) plan.Speed = text;
                     await FocusStartAsync(player);
                     done++;
