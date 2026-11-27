@@ -332,6 +332,7 @@ public sealed partial class MainWindow
         var peopleIds = new List<int>();
         var peopleCount = DevText("", 11.5, UiKit.TextMuted);
 
+        DateOnly? listDate = null;
         int? selectedId = null;
         PlayerRecord? selected = null;
 
@@ -353,7 +354,6 @@ public sealed partial class MainWindow
             return grid;
         }
 
-        DateOnly? listDate = null;
         bool fillingPeople = false;
         void FillPeople()
         {
