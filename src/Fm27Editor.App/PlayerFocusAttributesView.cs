@@ -60,6 +60,7 @@ public sealed partial class MainWindow
         public int AgeLimit { get; set; } = 30;
         public string OldSpeed { get; set; } = "1";
         public bool OpenCenterOnLoad { get; set; } = true;
+        public int RoleMaxPerAttribute { get; set; } = 4;
     }
 
     sealed class FocusStore
@@ -617,6 +618,7 @@ public sealed partial class MainWindow
         var ageRule = new CheckBox { Content = "Yaş kuralı açık", IsChecked = s.AgeRule };
         var ageLimit = new TextBox { Text = s.AgeLimit.ToString(CultureInfo.InvariantCulture), Width = 70 };
         var oldSpeed = new TextBox { Text = s.OldSpeed, Width = 70 };
+        var rolePer = new TextBox { Text = s.RoleMaxPerAttribute.ToString(CultureInfo.InvariantCulture), Width = 70 };
 
         static double? Number(string? text) =>
             double.TryParse((text ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
@@ -628,12 +630,14 @@ public sealed partial class MainWindow
             if (Number(minAuto.Text) is not { } min || min < 0.1 || min > 20) { FocusSay("En düşük otomatik maliyet 0.1 ile 20 arasında olmalı."); return; }
             if (Number(noRca.Text) is not { } nr || nr < 0.1 || nr > 50) { FocusSay("CA'ya etkisi olmayan özellik maliyeti 0.1 ile 50 arasında olmalı."); return; }
             if (!int.TryParse(ageLimit.Text, out int age) || age < 15 || age > 45) { FocusSay("Yaş sınırı 15 ile 45 arasında olmalı."); return; }
+            if (!int.TryParse(rolePer.Text, out int per) || per < 1 || per > 19) { FocusSay("Rol planında özellik başına puan 1 ile 19 arasında olmalı."); return; }
             var speedText = oldSpeed.Text?.Trim() ?? "1";
             if (ParseSpeed(speedText) is not { } sp || sp != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(sp)) { FocusSay("Yaş sınırından sonraki hız 1 ile 20 arasında olmalı."); return; }
             s.AutoResume = autoResume.IsChecked == true;
             s.OpenCenterOnLoad = openCenter.IsChecked == true;
             s.Guard = g; s.MinAutoCa = min; s.NoRcaCa = nr;
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
+            s.RoleMaxPerAttribute = per;
             SaveFocus();
             if (s.AgeRule) FocusAgeRule();
             FocusSay("Kariyer planı ayarları kaydedildi.");
@@ -646,6 +650,7 @@ public sealed partial class MainWindow
         content.Children.Add(FocusRow(FocusLabel("Geri çekme koruması: önerilen CA, CA'yı bu kadar geçerse bekle (0 = kapalı)"), guard));
         content.Children.Add(FocusRow(FocusLabel("Otomatik maliyette en düşük CA"), minAuto));
         content.Children.Add(FocusRow(FocusLabel("CA'ya etkisi olmayan özellikler (gizli, karakter) için CA"), noRca));
+        content.Children.Add(FocusRow(FocusLabel("Rol planında bir özelliğe en fazla kaç puan"), rolePer));
         content.Children.Add(ageRule);
         content.Children.Add(FocusRow(FocusLabel("Bu yaş ve üstü"), ageLimit, FocusLabel("hız"), oldSpeed, FocusLabel("olsun (1 = normal)")));
         content.Children.Add(FocusLabel("Yaş kuralı hız verilmiş bütün oyunculara uygulanır, kariyer planı olmayanlara da."));

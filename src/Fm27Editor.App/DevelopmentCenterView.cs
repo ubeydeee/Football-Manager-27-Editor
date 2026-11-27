@@ -129,10 +129,24 @@ public sealed partial class MainWindow
         return role.Primary.Average(a => (double)Value(a)) * 3 + role.Secondary.Average(a => (double)Value(a)) * 2;
     }
 
-    static IEnumerable<RoleDefinition> RolesFor(PlayerRecord player) =>
-        player.Position(PlayerPosition.Goalkeeper) >= 15
-            ? RoleScores.All.Where(r => r.Group == RoleGroup.Goalkeeper)
-            : RoleScores.All.Where(r => r.Group != RoleGroup.Goalkeeper);
+    /// <summary>Roles of the groups the player can play (familiarity 15 or more); every outfield role when none is that high.</summary>
+    static IEnumerable<RoleDefinition> RolesFor(PlayerRecord player)
+    {
+        if (player.Position(PlayerPosition.Goalkeeper) >= 15) return RoleScores.All.Where(r => r.Group == RoleGroup.Goalkeeper);
+        var groups = new HashSet<RoleGroup>();
+        void Add(RoleGroup group, params PlayerPosition[] positions)
+        {
+            if (positions.Any(p => player.Position(p) >= 15)) groups.Add(group);
+        }
+        Add(RoleGroup.Defence, PlayerPosition.DefenderLeft, PlayerPosition.DefenderCentral, PlayerPosition.DefenderRight,
+            PlayerPosition.WingBackLeft, PlayerPosition.WingBackRight);
+        Add(RoleGroup.Midfield, PlayerPosition.DefensiveMidfielder, PlayerPosition.MidfielderCentral);
+        Add(RoleGroup.Wing, PlayerPosition.MidfielderLeft, PlayerPosition.MidfielderRight, PlayerPosition.AttackingMidLeft, PlayerPosition.AttackingMidRight);
+        Add(RoleGroup.Attack, PlayerPosition.AttackingMidCentral, PlayerPosition.Striker);
+        return groups.Count == 0
+            ? RoleScores.All.Where(r => r.Group != RoleGroup.Goalkeeper)
+            : RoleScores.All.Where(r => groups.Contains(r.Group));
+    }
 
     static (RoleDefinition Role, double Score) BestRoleOf(PlayerRecord player, FocusProjection? projection) =>
         RolesFor(player).Select(r => (r, RoleScoreOf(r, player, projection))).MaxBy(x => x.Item2);
@@ -147,6 +161,8 @@ public sealed partial class MainWindow
         int scale = Math.Max(1, player.AttributeScale);
         var candidates = role.Primary.Concat(role.Secondary).Distinct().ToList();
         var result = new List<FocusStep>();
+        var added = new Dictionary<string, int>();
+        int perAttribute = Math.Clamp(settings.RoleMaxPerAttribute, 1, 19);
         double spent = 0;
         for (int guard = 0; guard < 300; guard++)
         {
@@ -157,7 +173,7 @@ public sealed partial class MainWindow
             {
                 string key = "A:" + attribute;
                 int value = projection.Values.TryGetValue(key, out int known) ? known : player.Attribute(attribute);
-                if (value >= 20) continue;
+                if (value >= 20 || added.GetValueOrDefault(key) >= perAttribute) continue;
                 double gain = (role.Primary.Contains(attribute) ? 3.0 / role.Primary.Length : 0) +
                               (role.Secondary.Contains(attribute) ? 2.0 / role.Secondary.Length : 0);
                 double raw = FocusCostRaw(projection.Raw, projection.Positions, scale, key);
@@ -166,6 +182,7 @@ public sealed partial class MainWindow
             }
             if (bestKey is null || spent + bestCost > budget + 1e-9) break;
             result.Add(new FocusStep { Key = bestKey });
+            added[bestKey] = added.GetValueOrDefault(bestKey) + 1;
             spent += bestCost;
             SetProjected(projection, bestKey, bestValue + 1, scale);
         }
