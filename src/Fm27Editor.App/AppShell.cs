@@ -366,6 +366,18 @@ public sealed partial class MainWindow
             Classes = { "accent" },
         }, "Load Game");
         loadGame.Click += async (_, _) => await ReloadGameAsync();
+        var developmentCenter = new Button
+        {
+            Content = "Gelişim Merkezi",
+            FontSize = 13.5,
+            Padding = new Thickness(14, 0),
+            MinHeight = 28,
+            Height = 28,
+            Classes = { "accent" },
+        };
+        ToolTip.SetTip(developmentCenter, "Oyuncu gelişimi ve kariyer planları");
+        developmentCenter.Click += (_, _) => ShowDevelopmentCenter(null);
+        right.Children.Add(developmentCenter);
         right.Children.Add(github);
         right.Children.Add(loadGame);
 

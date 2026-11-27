@@ -1,0 +1,556 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Fm27Editor.Core.Players;
+using Fm27Editor.Core.Presets;
+
+namespace Fm27Editor.App;
+
+/// <summary>
+/// Gelişim Merkezi: oyuncu listesi solda, seçili oyuncunun gelişim kartı, kariyer planı ve özellik maliyetleri sağda.
+/// </summary>
+public sealed partial class MainWindow
+{
+    Window? devCenter;
+    Action<int?>? devCenterSelect;
+    bool devCenterOpenedForData;
+
+    static readonly IBrush DevGreen = UiKit.Brush("#22C55E");
+    static readonly IBrush DevAmber = UiKit.Brush("#F59E0B");
+    static readonly IBrush DevGrey = UiKit.Brush("#64748B");
+    static readonly IBrush DevPurple = UiKit.Brush("#A78BFA");
+
+    static readonly string[] DevTechnical =
+        ["Corners", "Crossing", "Dribbling", "Finishing", "FirstTouch", "FreeKicks", "Heading", "LongShots", "LongThrows", "Marking", "Passing", "PenaltyTaking", "Tackling", "Technique"];
+    static readonly string[] DevMental =
+        ["Aggression", "Anticipation", "Bravery", "Composure", "Concentration", "Decisions", "Determination", "Flair", "Leadership", "OffTheBall", "Positioning", "Teamwork", "Vision", "WorkRate"];
+    static readonly string[] DevPhysical =
+        ["Acceleration", "Agility", "Balance", "JumpingReach", "NaturalFitness", "Pace", "Stamina", "Strength", "LeftFoot", "RightFoot"];
+    static readonly string[] DevGoalkeeping =
+        ["AerialReach", "CommandOfArea", "Communication", "Eccentricity", "Handling", "Kicking", "OneOnOnes", "Reflexes", "RushingOut", "TendencyToPunch", "Throwing"];
+    static readonly string[] DevHidden = ["A:Consistency", "A:ImportantMatches", "A:Versatility", "A:Dirtiness", "A:InjuryProneness",
+        "P:Professionalism", "P:Ambition", "P:Pressure", "P:Temperament", "P:Loyalty", "P:Adaptability", "P:Sportsmanship", "P:Controversy"];
+
+    static TextBlock DevText(string text, double size = 13, IBrush? color = null, bool bold = false) => new()
+    {
+        Text = text, FontSize = size, Foreground = color ?? UiKit.TextSecondary, VerticalAlignment = VerticalAlignment.Center,
+        FontWeight = bold ? FontWeight.Bold : FontWeight.Normal, TextWrapping = TextWrapping.Wrap,
+    };
+
+    static Border DevPill(string text, IBrush color) => new()
+    {
+        Background = color, CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 2),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White },
+    };
+
+    static Border DevCard(string title, Control body) => new()
+    {
+        Background = UiKit.Surface, BorderBrush = UiKit.BorderSubtle, BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 10),
+        Child = new StackPanel
+        {
+            Spacing = 8,
+            Children = { new TextBlock { Text = title.ToUpperInvariant(), FontSize = 11.5, FontWeight = FontWeight.Bold, Foreground = DevPurple, LetterSpacing = 0.5 }, body },
+        },
+    };
+
+    static IBrush DevValueColor(int value) => value >= 16 ? DevGreen : value >= 11 ? UiKit.TextPrimary : value >= 6 ? DevAmber : UiKit.Brush("#EF4444");
+
+    static string DevStatus(int id, FocusPlan? plan, bool running) =>
+        plan is null || plan.Steps.Count == 0 ? "" : running ? "ÇALIŞIYOR" : plan.Active ? "OTOMATİK" : "DURUYOR";
+
+    static IBrush DevStatusColor(string status) => status switch { "ÇALIŞIYOR" => DevGreen, "OTOMATİK" => DevAmber, _ => DevGrey };
+
+    void ShowDevelopmentCenter(int? selectId)
+    {
+        if (devCenter is not null)
+        {
+            devCenter.Activate();
+            devCenterSelect?.Invoke(selectId);
+            return;
+        }
+        if (backend.Data is null) { FocusSay("Önce Load Game ile kariyeri yükle."); return; }
+        var session = backend.Session;
+
+        // ---------- Sol: oyuncu listesi ----------
+        var filter = new ComboBox
+        {
+            ItemsSource = new[] { "Planı olanlar", "Arama: tüm oyuncular", "Genç yetenekler (21 yaş ve altı)" },
+            SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var search = new TextBox { Watermark = "Oyuncu veya kulüp ara…" };
+        var people = new ListBox { Background = Brushes.Transparent };
+        var peopleIds = new List<int>();
+        var peopleCount = DevText("", 11.5, UiKit.TextMuted);
+
+        int? selectedId = null;
+        PlayerRecord? selected = null;
+
+        Control PersonRow(PlayerRecord p, FocusPlan? plan)
+        {
+            string status = p.Id is { } id ? DevStatus(id, plan, focusRunning.ContainsKey(id)) : "";
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 3) };
+            var left = new StackPanel { Spacing = 1 };
+            left.Children.Add(DevText(p.DisplayName, 13.5, UiKit.TextPrimary, true));
+            left.Children.Add(DevText($"{p.Age?.ToString() ?? "?"} yaş · {p.ClubName}", 11.5, UiKit.TextMuted));
+            var right = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Right };
+            right.Children.Add(DevText($"{p.CurrentAbility} / {p.PotentialAbility}", 12.5, DevPurple, true));
+            if (status.Length > 0) right.Children.Add(DevPill(plan is null ? status : $"{plan.Done}/{plan.Steps.Count}", DevStatusColor(status)));
+            Grid.SetColumn(right, 1);
+            grid.Children.Add(left);
+            grid.Children.Add(right);
+            return grid;
+        }
+
+        bool fillingPeople = false;
+        void FillPeople()
+        {
+            fillingPeople = true;
+            try
+            {
+                var data = backend.Data;
+                var plans = Store().Plans;
+                var all = data?.Players ?? [];
+                string text = (search.Text ?? "").Trim();
+                IEnumerable<PlayerRecord> found;
+                if (filter.SelectedIndex == 0)
+                {
+                    var byId = new Dictionary<int, PlayerRecord>();
+                    foreach (var p in all) if (p.Id is { } i && plans.TryGetValue(i, out var pl) && (pl.Steps.Count > 0 || pl.Active)) byId.TryAdd(i, p);
+                    // Current CA for planned players; the list read at Load Game is older.
+                    found = byId.Values.Select(p => session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p);
+                }
+                else if (filter.SelectedIndex == 1)
+                {
+                    found = text.Length < 2 ? Enumerable.Empty<PlayerRecord>() : all.Where(p =>
+                        p.DisplayName.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+                        p.ClubName.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Take(80);
+                }
+                else
+                {
+                    found = all.Where(p => p.Age is <= 21 && p.PotentialAbility - p.CurrentAbility >= 25)
+                        .Where(p => text.Length < 2 || p.DisplayName.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+                                    p.ClubName.Contains(text, StringComparison.CurrentCultureIgnoreCase))
+                        .OrderByDescending(p => p.PotentialAbility).Take(80);
+                }
+                if (filter.SelectedIndex == 0 && text.Length > 0)
+                    found = found.Where(p => p.DisplayName.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+                                             p.ClubName.Contains(text, StringComparison.CurrentCultureIgnoreCase));
+                var listed = found.Where(p => p.Id is not null).OrderBy(p => p.DisplayName, StringComparer.CurrentCulture).ToList();
+                if (filter.SelectedIndex == 2) listed = listed.OrderByDescending(p => p.PotentialAbility).ToList();
+                peopleIds.Clear();
+                peopleIds.AddRange(listed.Select(p => p.Id!.Value));
+                people.ItemsSource = listed.Select(p => PersonRow(p, plans.GetValueOrDefault(p.Id!.Value))).ToList();
+                people.SelectedIndex = selectedId is { } sid ? peopleIds.IndexOf(sid) : -1;
+                peopleCount.Text = filter.SelectedIndex == 1 && text.Length < 2 ? "Aramak için en az 2 harf yaz." : $"{listed.Count} oyuncu";
+            }
+            finally { fillingPeople = false; }
+        }
+
+        // ---------- Sağ: oyuncu kartı ----------
+        var name = DevText("Soldan bir oyuncu seç", 24, UiKit.TextPrimary, true);
+        var meta = DevText("", 13, UiKit.TextMuted);
+        var caValue = DevText("-", 18, UiKit.TextPrimary, true);
+        var paValue = DevText("-", 18, UiKit.TextPrimary, true);
+        var rcaValue = DevText("-", 18, UiKit.TextPrimary, true);
+        var speedValue = DevText("-", 18, UiKit.TextPrimary, true);
+        var caBar = new ProgressBar { Minimum = 0, Maximum = 200, Height = 8, Foreground = UiKit.Accent };
+        var caBarText = DevText("", 12, UiKit.TextMuted);
+        Border Stat(string label, TextBlock value) => new()
+        {
+            Background = UiKit.SurfaceInput, BorderBrush = UiKit.BorderControl, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 6), MinWidth = 110,
+            Child = new StackPanel { Children = { DevText(label, 11, UiKit.TextMuted), value } },
+        };
+        var stats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        stats.Children.Add(Stat("MEVCUT CA", caValue));
+        stats.Children.Add(Stat("POTANSİYEL", paValue));
+        stats.Children.Add(Stat("ÖNERİLEN CA", rcaValue));
+        stats.Children.Add(Stat("GELİŞİM HIZI", speedValue));
+        var header = new StackPanel { Spacing = 6, Children = { name, meta, stats, caBar, caBarText } };
+
+        // Plan
+        var statusPill = new ContentControl();
+        var planBar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 8, Foreground = DevGreen };
+        var planText = DevText("", 12.5, UiKit.TextSecondary);
+        var steps = new ListBox { Height = 240, Background = UiKit.SurfaceAlt };
+        var speed = new TextBox { Watermark = "boş = değiştirme", Width = 120 };
+        ToolTip.SetTip(speed, "Bu oyuncunun gelişim hızı. 2 = iki kat, 1 = normal.");
+
+        // Adım ekleme
+        var stat = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 420 };
+        var ca = new TextBox { Watermark = "oto", Width = 64 };
+        ToolTip.SetTip(ca, "Boş veya 'oto': özelliğin bu oyuncu için gerçek maliyeti kadar CA. Sayı: sabit CA.");
+        var target = new TextBox { Watermark = "+1", Width = 64 };
+        ToolTip.SetTip(target, "Boş: tek +1. Sayı: özellik bu değere ulaşana kadar +1 (ör. 15).");
+        var count = new TextBox { Text = "1", Width = 56 };
+        var template = new ComboBox { ItemsSource = FocusTemplates.Select(t => t.Name).ToList(), SelectedIndex = 0, Width = 250 };
+        var rounds = new TextBox { Text = "2", Width = 56 };
+        ToolTip.SetTip(rounds, "Şablondaki özellikler sırayla kaç tur eklensin.");
+
+        // Özellik tablosu
+        var attributeGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), Margin = new Thickness(0, 2) };
+        var efficient = DevText("", 12.5, UiKit.TextSecondary);
+
+        var detail = new StackPanel { Spacing = 0, Margin = new Thickness(16, 12), IsVisible = false };
+        var empty = new StackPanel
+        {
+            Margin = new Thickness(40), Spacing = 10, VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                DevText("Gelişim Merkezi", 26, UiKit.TextPrimary, true),
+                DevText("Soldan bir oyuncu seç. Planı olan oyuncular üstte listelenir; yeni oyuncu için filtreyi 'Arama' ya da 'Genç yetenekler' yap.", 14, UiKit.TextMuted),
+                DevText("Her özelliğin yanında, o oyuncunun mevkisine göre +1 puanın kaç CA tuttuğu yazar. Tablodaki bir özelliğe tıklayınca plana eklenmek üzere seçilir.", 14, UiKit.TextMuted),
+            },
+        };
+
+        FocusPlan? Plan() => selectedId is { } id ? PlanOf(id, selected?.DisplayName ?? "") : null;
+
+        void FillChoices(PlayerRecord p)
+        {
+            int index = Math.Max(0, stat.SelectedIndex);
+            stat.ItemsSource = FocusStats.Select(s => new FocusChoice(s.Key, $"{s.Name}   [{FocusValue(p, s.Key)}]   {CostText(FocusCost(p, s.Key))}")).ToList();
+            stat.SelectedIndex = index;
+        }
+
+        void Choose(string key)
+        {
+            int index = Array.FindIndex(FocusStats, s => s.Key == key);
+            if (index >= 0) stat.SelectedIndex = index;
+            FocusSay($"Seçildi: {FocusName(key)}. Plana eklemek için 'Ekle'ye bas.");
+        }
+
+        Control AttributeColumn(string title, IEnumerable<string> keys, PlayerRecord p)
+        {
+            var column = new StackPanel { Spacing = 1, Margin = new Thickness(0, 0, 10, 0) };
+            column.Children.Add(DevText(title, 12, DevPurple, true));
+            foreach (var key in keys)
+            {
+                int value = FocusValue(p, key);
+                double cost = FocusCost(p, key);
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,46") };
+                var label = DevText(FocusName(key).Replace("Gizli: ", "").Replace("Karakter: ", "").Replace("Kaleci: ", ""), 12.5, UiKit.TextSecondary);
+                label.TextWrapping = TextWrapping.NoWrap;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                var number = DevText(value.ToString(), 13, DevValueColor(value), true);
+                number.Margin = new Thickness(6, 0);
+                var costText = DevText(cost < 0 ? "–" : $"{cost:0.0}", 11.5, cost >= 1.2 ? DevAmber : UiKit.TextMuted);
+                costText.HorizontalAlignment = HorizontalAlignment.Right;
+                Grid.SetColumn(number, 1);
+                Grid.SetColumn(costText, 2);
+                row.Children.Add(label);
+                row.Children.Add(number);
+                row.Children.Add(costText);
+                var button = new Button
+                {
+                    Content = row, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+                    Padding = new Thickness(4, 2), HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 22,
+                };
+                ToolTip.SetTip(button, $"{FocusName(key)}: {value}. {CostText(cost)}. Tıkla: plana eklemek için seç.");
+                string chosen = key;
+                button.Click += (_, _) => Choose(chosen);
+                column.Children.Add(button);
+            }
+            return column;
+        }
+
+        void FillAttributes(PlayerRecord p)
+        {
+            attributeGrid.Children.Clear();
+            bool keeper = p.Position(PlayerPosition.Goalkeeper) >= 15;
+            var columns = new List<Control>
+            {
+                AttributeColumn(keeper ? "Kalecilik" : "Teknik", (keeper ? DevGoalkeeping : DevTechnical).Select(k => "A:" + k), p),
+                AttributeColumn("Zihinsel", DevMental.Select(k => "A:" + k), p),
+                AttributeColumn("Fiziksel", DevPhysical.Select(k => "A:" + k), p),
+                AttributeColumn("Gizli ve karakter", DevHidden, p),
+            };
+            for (int i = 0; i < columns.Count; i++)
+            {
+                Grid.SetColumn(columns[i], i);
+                attributeGrid.Children.Add(columns[i]);
+            }
+            var ranked = FocusStats.Where(s => s.Key.StartsWith("A:", StringComparison.Ordinal))
+                .Select(s => (s, Cost: FocusCost(p, s.Key), Value: FocusValue(p, s.Key)))
+                .Where(x => x.Cost > 0 && x.Value < 20).OrderByDescending(x => x.Cost).Take(6).ToList();
+            efficient.Text = ranked.Count == 0 ? "" :
+                "Bu mevkide en çok işe yarayanlar (CA'yı en çok etkileyenler): " + string.Join(", ", ranked.Select(x => $"{x.s.Name} {x.Cost:0.0}"));
+        }
+
+        void RefreshSelected()
+        {
+            if (selectedId is not { } id || selected is null)
+            {
+                detail.IsVisible = false; empty.IsVisible = true;
+                return;
+            }
+            detail.IsVisible = true; empty.IsVisible = false;
+            if (session.Players.Reload(selected.Address) is { } fresh && fresh.Id == id) selected = fresh;
+            var p = selected;
+            var plan = Plan()!;
+            int recommended = RcaCalculator.Calculate(p);
+            double multiplier = 0;
+            try { multiplier = session.AcceleratedDevelopment.MultiplierOf(p); } catch (Exception) { }
+            name.Text = p.DisplayName;
+            int? age = session.ReadGameDate() is { } today ? p.AgeOn(today) : p.Age;
+            meta.Text = $"{age?.ToString() ?? "?"} yaş · {p.ClubName} · {p.PositionSummary}";
+            caValue.Text = p.CurrentAbility.ToString();
+            paValue.Text = p.PotentialAbility.ToString();
+            rcaValue.Text = recommended.ToString();
+            rcaValue.Foreground = recommended - p.CurrentAbility >= Math.Max(1, Store().Settings.Guard) ? DevAmber : UiKit.TextPrimary;
+            speedValue.Text = SpeedText(multiplier);
+            caBar.Maximum = Math.Max(1, (int)p.PotentialAbility);
+            caBar.Value = Math.Min(p.CurrentAbility, p.PotentialAbility);
+            int left = p.PotentialAbility - p.CurrentAbility;
+            caBarText.Text = left > 0 ? $"PA'ya {left} CA kaldı" : "Potansiyelinin tavanında";
+
+            string status = DevStatus(id, plan, focusRunning.ContainsKey(id));
+            statusPill.Content = status.Length > 0 ? DevPill(status, DevStatusColor(status)) : DevPill("PLAN YOK", DevGrey);
+            planBar.Maximum = Math.Max(1, plan.Steps.Count);
+            planBar.Value = Math.Min(plan.Done, plan.Steps.Count);
+            planText.Text = $"{plan.Done}/{plan.Steps.Count} adım tamam · biriken {plan.Saved:0.0} CA" +
+                            (plan.LastGiven.Length > 0 ? $" · son: {plan.LastGiven}" : "") +
+                            (plan.Note.Length > 0 ? $"\n{plan.Note}" : "");
+            if (!speed.IsFocused) speed.Text = plan.Speed;
+
+            int index = steps.SelectedIndex;
+            steps.ItemsSource = plan.Steps.Select((s, i) =>
+            {
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*,Auto") };
+                var icon = DevText(i < plan.Done ? "✓" : i == plan.Done ? "►" : "•", 13, i < plan.Done ? DevGreen : i == plan.Done ? DevAmber : UiKit.TextMuted, true);
+                var text = DevText($"{i + 1}. {FocusName(s.Key)} {(s.Target > 0 ? $"→ {s.Target}" : "+1")}", 13,
+                    i < plan.Done ? UiKit.TextMuted : UiKit.TextPrimary);
+                double cost = s.Ca > 0 ? s.Ca : StepCost(p, s);
+                var pill = DevText(s.Ca > 0 ? $"{s.Ca} CA" : $"oto ≈ {cost:0.0}", 11.5, UiKit.TextMuted);
+                Grid.SetColumn(text, 1);
+                Grid.SetColumn(pill, 2);
+                row.Children.Add(icon); row.Children.Add(text); row.Children.Add(pill);
+                return (Control)row;
+            }).ToList();
+            if (index < plan.Steps.Count) steps.SelectedIndex = index;
+
+            FillChoices(p);
+            FillAttributes(p);
+        }
+
+        void Select(int? id)
+        {
+            if (id is not { } value) return;
+            var record = FocusRecordById(value);
+            if (record is null) { FocusSay("Bu oyuncu yüklü kariyerde bulunamadı."); return; }
+            selectedId = value;
+            selected = record;
+            RefreshSelected();
+            if (!peopleIds.Contains(value))
+            {
+                filter.SelectedIndex = Store().Plans.TryGetValue(value, out var existing) && existing.Steps.Count > 0 ? 0 : 1;
+                if (filter.SelectedIndex == 1) search.Text = record.DisplayName;
+            }
+            FillPeople();
+        }
+
+        people.SelectionChanged += (_, _) =>
+        {
+            if (fillingPeople || people.SelectedIndex < 0 || people.SelectedIndex >= peopleIds.Count) return;
+            int id = peopleIds[people.SelectedIndex];
+            if (id == selectedId) return;
+            selectedId = id;
+            selected = FocusRecordById(id);
+            RefreshSelected();
+        };
+        filter.SelectionChanged += (_, _) => FillPeople();
+        search.TextChanged += (_, _) => FillPeople();
+
+        void Changed() { SaveFocus(); RefreshSelected(); FillPeople(); }
+        void ResetProgress(FocusPlan plan) { plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = ""; }
+
+        var add = FocusButton("Ekle", () =>
+        {
+            if (Plan() is not { } plan || stat.SelectedItem is not FocusChoice chosen) return;
+            if (ParseStepCa(ca.Text) is not { } cost) { FocusSay("CA boş/oto ya da 1-50 arası bir sayı olmalı."); return; }
+            int goal = 0;
+            if (!string.IsNullOrWhiteSpace(target.Text) && (!int.TryParse(target.Text.Trim(), out goal) || goal < 1 || goal > 20))
+            { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
+            if (!int.TryParse(count.Text, out int times) || times < 1 || times > 20) { FocusSay("Adet 1 ile 20 arasında olmalı."); return; }
+            if (goal > 0) times = 1;
+            plan.Steps.AddRange(Enumerable.Range(0, times).Select(_ => new FocusStep { Key = chosen.Key, Ca = cost, Target = goal }));
+            Changed();
+        });
+        add.Classes.Add("accent");
+        var addTemplate = FocusButton("Şablonu ekle", () =>
+        {
+            if (Plan() is not { } plan || template.SelectedIndex < 0) return;
+            if (ParseStepCa(ca.Text) is not { } cost) { FocusSay("CA boş/oto ya da 1-50 arası bir sayı olmalı."); return; }
+            if (!int.TryParse(rounds.Text, out int times) || times < 1 || times > 10) { FocusSay("Tur 1 ile 10 arasında olmalı."); return; }
+            var keys = FocusTemplates[template.SelectedIndex].Keys;
+            plan.Steps.AddRange(Enumerable.Range(0, times).SelectMany(_ => keys).Select(k => new FocusStep { Key = k, Ca = cost }));
+            Changed();
+        });
+
+        void Move(int by)
+        {
+            if (Plan() is not { } plan) return;
+            int i = steps.SelectedIndex, j = i + by;
+            if (i < plan.Done || j < plan.Done || j >= plan.Steps.Count) return;
+            (plan.Steps[i], plan.Steps[j]) = (plan.Steps[j], plan.Steps[i]);
+            Changed();
+            steps.SelectedIndex = j;
+        }
+
+        var remove = FocusButton("Seçileni sil", () =>
+        {
+            if (Plan() is not { } plan) return;
+            int i = steps.SelectedIndex;
+            if (i < 0 || i >= plan.Steps.Count) return;
+            plan.Steps.RemoveAt(i);
+            if (i < plan.Done) plan.Done--;
+            Changed();
+        });
+        var clear = FocusButton("Planı temizle", () =>
+        {
+            if (Plan() is not { } plan || selectedId is not { } id) return;
+            focusRunning.Remove(id);
+            plan.Active = false;
+            plan.Steps.Clear();
+            ResetProgress(plan);
+            Changed();
+        });
+
+        var start = FocusButtonAsync("▶  Başlat / Devam et", async () =>
+        {
+            if (Plan() is not { } plan || selected is null) return;
+            var text = speed.Text?.Trim() ?? "";
+            if (text.Length > 0 && (ParseSpeed(text) is not { } m || m != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(m)))
+            { FocusSay("Hız 1.1 ile 20 arasında olmalı (1 = normal)."); return; }
+            plan.Speed = text;
+            await FocusStartAsync(selected);
+            FocusSay($"Kariyer planı çalışıyor: {plan.Name}.");
+            RefreshSelected(); FillPeople();
+        });
+        start.Classes.Add("accent");
+        var stop = FocusButton("■  Durdur", () => { if (selectedId is { } id) { FocusStop(id); RefreshSelected(); FillPeople(); } });
+        var reset = FocusButton("↺  Baştan başlat", () =>
+        {
+            if (Plan() is not { } plan || selectedId is not { } id) return;
+            focusRunning.Remove(id);
+            plan.Active = false;
+            ResetProgress(plan);
+            Changed();
+        });
+        ToolTip.SetTip(reset, "Adımlar kalır, ilerleme sıfırlanır. Aynı oyuncuyu yeni kariyerde kullanırken bas.");
+
+        var copy = FocusButtonAsync("Kopyala", async () =>
+        {
+            if (Plan() is not { } plan || devCenter is null || TopLevel.GetTopLevel(devCenter)?.Clipboard is not { } clipboard) return;
+            var share = new FocusShare { Steps = plan.Steps.Select(s => new FocusStep { Key = s.Key, Ca = s.Ca, Target = s.Target }).ToList(), Speed = plan.Speed };
+            await clipboard.SetTextAsync(JsonSerializer.Serialize(share));
+            FocusSay("Plan panoya kopyalandı. Başka oyuncuda 'Yapıştır'a bas ya da metni arkadaşına gönder.");
+        });
+        ToolTip.SetTip(copy, "Planı panoya kopyalar. Başka oyuncuya yapıştırabilir ya da arkadaşına gönderebilirsin.");
+        var paste = FocusButtonAsync("Yapıştır", async () =>
+        {
+            if (Plan() is not { } plan || selectedId is not { } id || devCenter is null || TopLevel.GetTopLevel(devCenter)?.Clipboard is not { } clipboard) return;
+            var text = await clipboard.GetTextAsync();
+            FocusShare? share = null;
+            try { share = string.IsNullOrWhiteSpace(text) ? null : JsonSerializer.Deserialize<FocusShare>(text); } catch (JsonException) { }
+            var pasted = share?.Steps.Where(s => FocusStats.Any(f => f.Key == s.Key)).ToList() ?? [];
+            if (pasted.Count == 0) { FocusSay("Panoda geçerli bir kariyer planı yok."); return; }
+            focusRunning.Remove(id);
+            plan.Active = false;
+            plan.Steps = pasted;
+            ResetProgress(plan);
+            if (share!.Speed.Length > 0) plan.Speed = share.Speed;
+            Changed();
+            FocusSay($"{pasted.Count} adımlık plan yapıştırıldı. Başlatmak için 'Başlat'a bas.");
+        });
+
+        // ---------- Yerleşim ----------
+        var planHead = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        var bar = new StackPanel { Spacing = 4, Margin = new Thickness(12, 0, 0, 0), Children = { planBar, planText } };
+        Grid.SetColumn(bar, 1);
+        planHead.Children.Add(statusPill);
+        planHead.Children.Add(bar);
+
+        var planBody = new StackPanel { Spacing = 8 };
+        planBody.Children.Add(planHead);
+        planBody.Children.Add(FocusRow(start, stop, reset, FocusLabel("Hız"), speed));
+        planBody.Children.Add(steps);
+        planBody.Children.Add(FocusRow(FocusButton("▲", () => Move(-1)), FocusButton("▼", () => Move(1)), remove, clear, copy, paste));
+
+        var addBody = new StackPanel { Spacing = 8 };
+        addBody.Children.Add(stat);
+        addBody.Children.Add(FocusRow(FocusLabel("CA"), ca, FocusLabel("Hedef"), target, FocusLabel("Adet"), count, add));
+        addBody.Children.Add(FocusRow(FocusLabel("Şablon"), template, FocusLabel("Tur"), rounds, addTemplate));
+
+        var attributesBody = new StackPanel { Spacing = 6 };
+        attributesBody.Children.Add(DevText("Sayı: şu anki değer. Sağdaki küçük rakam: +1 puanın bu oyuncuya maliyeti (CA). Turuncu olanlar mevkisi için en önemliler.", 12, UiKit.TextMuted));
+        attributesBody.Children.Add(attributeGrid);
+        attributesBody.Children.Add(efficient);
+
+        detail.Children.Add(DevCard("Oyuncu", header));
+        var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,10,*") };
+        var planCard = DevCard("Kariyer planı", planBody);
+        var addCard = DevCard("Plana adım ekle", addBody);
+        Grid.SetColumn(addCard, 2);
+        columns.Children.Add(planCard);
+        columns.Children.Add(addCard);
+        detail.Children.Add(columns);
+        detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
+
+        var leftPanel = new DockPanel { Margin = new Thickness(12), LastChildFill = true };
+        var leftTop = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
+        leftTop.Children.Add(DevText("GELİŞİM MERKEZİ", 15, DevPurple, true));
+        leftTop.Children.Add(filter);
+        leftTop.Children.Add(search);
+        leftTop.Children.Add(peopleCount);
+        var leftBottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
+        Button WideButton(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
+        leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (kadroda seçtiklerine)", () =>
+            FocusSay("Toplu plan için kadro ekranında oyuncuları işaretle, Presets kartındaki 'Toplu kariyer planı'na bas."))));
+        leftBottom.Children.Add(WideButton(FocusButton("Ayarlar", ShowFocusSettings)));
+        DockPanel.SetDock(leftTop, Dock.Top);
+        DockPanel.SetDock(leftBottom, Dock.Bottom);
+        leftPanel.Children.Add(leftTop);
+        leftPanel.Children.Add(leftBottom);
+        leftPanel.Children.Add(people);
+
+        var leftBorder = new Border
+        {
+            Background = UiKit.SurfaceAlt, BorderBrush = UiKit.BorderSubtle, BorderThickness = new Thickness(0, 0, 1, 0), Child = leftPanel,
+        };
+        var rightHost = new Panel();
+        rightHost.Children.Add(empty);
+        rightHost.Children.Add(new ScrollViewer { Content = detail });
+
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("330,*") };
+        Grid.SetColumn(rightHost, 1);
+        root.Children.Add(leftBorder);
+        root.Children.Add(rightHost);
+
+        var window = new Window
+        {
+            Title = "Gelişim Merkezi", Width = 1320, Height = 860, MinWidth = 1000, MinHeight = 600,
+            Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        devCenter = window;
+        devCenterSelect = id => Select(id);
+        window.Closed += (_, _) => { devCenter = null; devCenterSelect = null; };
+        RegisterFocusRefresh(window, () => { RefreshSelected(); FillPeople(); });
+        FillPeople();
+        if (selectId is not null) Select(selectId);
+        else if (peopleIds.Count > 0) Select(peopleIds[0]);
+        window.Show(this);
+    }
+
+    /// <summary>Opens the center once after the first Load Game of the run, when the setting asks for it.</summary>
+    void DevCenterAfterLoad()
+    {
+        if (devCenterOpenedForData || !Store().Settings.OpenCenterOnLoad) return;
+        devCenterOpenedForData = true;
+        ShowDevelopmentCenter(null);
+    }
+}

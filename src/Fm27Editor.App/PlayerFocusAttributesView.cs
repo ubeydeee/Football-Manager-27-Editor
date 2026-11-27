@@ -46,6 +46,7 @@ public sealed partial class MainWindow
         public bool AgeRule { get; set; }
         public int AgeLimit { get; set; } = 30;
         public string OldSpeed { get; set; } = "1";
+        public bool OpenCenterOnLoad { get; set; } = true;
     }
 
     sealed class FocusStore
@@ -243,6 +244,7 @@ public sealed partial class MainWindow
                 focusData = data;
                 focusRunning.Clear();
                 _ = FocusResumeAsync(data);
+                DevCenterAfterLoad();
                 return;
             }
             bool changed = false;
@@ -491,161 +493,10 @@ public sealed partial class MainWindow
         {
             panel.Children.Add(Wide(FocusButton("Kariyer planı", () => ShowFocusPlan(player))));
         }
-        panel.Children.Add(Wide(FocusButton("Kariyer planları: genel bakış", ShowFocusOverview)));
+        panel.Children.Add(Wide(FocusButton("Gelişim Merkezi", ShowFocusOverview)));
     }
 
-    void ShowFocusPlan(PlayerRecord player)
-    {
-        if (player.Id is not { } id) return;
-        var session = backend.Session;
-        var current = session.Players.Reload(player.Address) ?? player;
-        var plan = PlanOf(id, current.DisplayName);
-
-        var stat = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 420 };
-        void FillChoices(PlayerRecord p)
-        {
-            int selected = Math.Max(0, stat.SelectedIndex);
-            stat.ItemsSource = FocusStats.Select(s =>
-                new FocusChoice(s.Key, $"{s.Name}   [{FocusValue(p, s.Key)}]   {CostText(FocusCost(p, s.Key))}")).ToList();
-            stat.SelectedIndex = selected;
-        }
-        FillChoices(current);
-
-        var ca = new TextBox { Watermark = "oto", Width = 70 };
-        ToolTip.SetTip(ca, "Boş veya 'oto': özelliğin bu oyuncu için gerçek maliyeti kadar CA. Sayı: sabit CA.");
-        var target = new TextBox { Watermark = "+1", Width = 70 };
-        ToolTip.SetTip(target, "Boş: tek +1. Sayı: özellik bu değere ulaşana kadar her seferinde +1 (ör. 15).");
-        var count = new TextBox { Text = "1", Width = 60 };
-        var template = new ComboBox { ItemsSource = FocusTemplates.Select(t => t.Name).ToList(), SelectedIndex = 0, Width = 240 };
-        var rounds = new TextBox { Text = "2", Width = 60 };
-        ToolTip.SetTip(rounds, "Şablondaki özellikler sırayla kaç tur eklensin (her tur her özelliğe +1).");
-        var list = new ListBox { Height = 260 };
-        var speed = new TextBox { Text = plan.Speed, Watermark = "boş = değiştirme", Width = 140 };
-        var state = new TextBlock { TextWrapping = TextWrapping.Wrap };
-
-        void Refresh()
-        {
-            var fresh = session.Players.Reload(player.Address);
-            if (fresh is not null && fresh.Id == id) { current = fresh; }
-            int selected = list.SelectedIndex;
-            list.ItemsSource = plan.Steps.Select((s, i) =>
-                $"{(i < plan.Done ? "✓" : i == plan.Done ? "►" : "  ")} {i + 1}. {StepText(s)}").ToList();
-            if (selected < plan.Steps.Count) list.SelectedIndex = selected;
-            string run = focusRunning.ContainsKey(id) ? "ÇALIŞIYOR" : plan.Active ? "OTOMATİK (kariyer yüklenince başlar)" : "DURUYOR";
-            int recommended = RcaCalculator.Calculate(current);
-            state.Text = $"{run}: {plan.Done}/{plan.Steps.Count} adım tamam, biriken CA: {plan.Saved:0.0}\n" +
-                         $"CA {current.CurrentAbility} / PA {current.PotentialAbility}, önerilen CA {recommended}" +
-                         (plan.LastGiven.Length > 0 ? $"\nSon verilen: {plan.LastGiven}" : "") +
-                         (plan.Note.Length > 0 ? $"\n{plan.Note}" : "");
-        }
-
-        void Changed() { SaveFocus(); Refresh(); }
-
-        void AddSteps(IEnumerable<FocusStep> steps) { plan.Steps.AddRange(steps); Changed(); }
-
-        var add = FocusButton("Ekle", () =>
-        {
-            if (stat.SelectedItem is not FocusChoice chosen) return;
-            if (ParseStepCa(ca.Text) is not { } cost) { FocusSay("CA boş/oto ya da 1-50 arası bir sayı olmalı."); return; }
-            int goal = 0;
-            if (!string.IsNullOrWhiteSpace(target.Text) && (!int.TryParse(target.Text.Trim(), out goal) || goal < 1 || goal > 20))
-            { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
-            if (!int.TryParse(count.Text, out int times) || times < 1 || times > 20) { FocusSay("Adet 1 ile 20 arasında olmalı."); return; }
-            if (goal > 0) times = 1;
-            AddSteps(Enumerable.Range(0, times).Select(_ => new FocusStep { Key = chosen.Key, Ca = cost, Target = goal }));
-        });
-
-        var addTemplate = FocusButton("Şablonu ekle", () =>
-        {
-            if (template.SelectedIndex < 0) return;
-            if (ParseStepCa(ca.Text) is not { } cost) { FocusSay("CA boş/oto ya da 1-50 arası bir sayı olmalı."); return; }
-            if (!int.TryParse(rounds.Text, out int times) || times < 1 || times > 10) { FocusSay("Tur 1 ile 10 arasında olmalı."); return; }
-            var keys = FocusTemplates[template.SelectedIndex].Keys;
-            AddSteps(Enumerable.Range(0, times).SelectMany(_ => keys).Select(k => new FocusStep { Key = k, Ca = cost }));
-        });
-
-        void Move(int by)
-        {
-            int i = list.SelectedIndex, j = i + by;
-            // Finished steps stay where they are.
-            if (i < plan.Done || j < plan.Done || j >= plan.Steps.Count) return;
-            (plan.Steps[i], plan.Steps[j]) = (plan.Steps[j], plan.Steps[i]);
-            Changed();
-            list.SelectedIndex = j;
-        }
-
-        var remove = FocusButton("Seçileni sil", () =>
-        {
-            int i = list.SelectedIndex;
-            if (i < 0 || i >= plan.Steps.Count) return;
-            plan.Steps.RemoveAt(i);
-            if (i < plan.Done) plan.Done--;
-            Changed();
-        });
-        var clear = FocusButton("Hepsini sil", () =>
-        {
-            plan.Steps.Clear(); plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = "";
-            Changed();
-        });
-
-        var start = FocusButtonAsync("Başlat / Devam et", async () =>
-        {
-            var text = speed.Text?.Trim() ?? "";
-            if (text.Length > 0 && (ParseSpeed(text) is not { } m || m != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(m)))
-            { FocusSay("Hız 1.1 ile 20 arasında olmalı (1 = normal)."); return; }
-            plan.Speed = text;
-            await FocusStartAsync(player);
-            FocusSay($"Kariyer planı çalışıyor: {plan.Name}.");
-            Refresh();
-        });
-        var stop = FocusButton("Durdur", () => FocusStop(id));
-        var reset = FocusButton("Baştan başlat", () =>
-        {
-            focusRunning.Remove(id);
-            plan.Active = false; plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = "";
-            Changed();
-        });
-
-        Window? window = null;
-        var copy = FocusButtonAsync("Kopyala (paylaş)", async () =>
-        {
-            if (window is null || TopLevel.GetTopLevel(window)?.Clipboard is not { } clipboard) return;
-            var share = new FocusShare { Steps = plan.Steps.Select(s => new FocusStep { Key = s.Key, Ca = s.Ca, Target = s.Target }).ToList(), Speed = plan.Speed };
-            await clipboard.SetTextAsync(JsonSerializer.Serialize(share));
-            FocusSay("Plan panoya kopyalandı. Başka oyuncunun planında 'Yapıştır'a bas ya da metni arkadaşına gönder.");
-        });
-        var paste = FocusButtonAsync("Yapıştır", async () =>
-        {
-            if (window is null || TopLevel.GetTopLevel(window)?.Clipboard is not { } clipboard) return;
-            var text = await clipboard.GetTextAsync();
-            FocusShare? share = null;
-            try { share = string.IsNullOrWhiteSpace(text) ? null : JsonSerializer.Deserialize<FocusShare>(text); } catch (JsonException) { }
-            var steps = share?.Steps.Where(s => FocusStats.Any(f => f.Key == s.Key)).ToList() ?? [];
-            if (steps.Count == 0) { FocusSay("Panoda geçerli bir kariyer planı yok."); return; }
-            focusRunning.Remove(id);
-            plan.Active = false;
-            plan.Steps = steps; plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = "";
-            if (share!.Speed.Length > 0) { plan.Speed = share.Speed; speed.Text = share.Speed; }
-            Changed();
-            FocusSay($"{steps.Count} adımlık plan yapıştırıldı. Başlatmak için 'Başlat / Devam et'e bas.");
-        });
-
-        var content = new StackPanel { Spacing = 8, Margin = new Thickness(12) };
-        content.Children.Add(FocusLabel("Özellik  [şu anki değer]  +1 puanın bu oyuncuya maliyeti", true));
-        content.Children.Add(stat);
-        content.Children.Add(FocusRow(FocusLabel("CA"), ca, FocusLabel("Hedef"), target, FocusLabel("Adet"), count, add));
-        content.Children.Add(FocusRow(FocusLabel("Şablon"), template, FocusLabel("Tur"), rounds, addTemplate));
-        content.Children.Add(list);
-        content.Children.Add(FocusRow(FocusButton("Yukarı", () => Move(-1)), FocusButton("Aşağı", () => Move(1)), remove, clear));
-        content.Children.Add(FocusRow(FocusLabel("Hız"), speed));
-        content.Children.Add(FocusRow(start, stop, reset));
-        content.Children.Add(FocusRow(copy, paste, FocusButton("Ayarlar", ShowFocusSettings)));
-        content.Children.Add(state);
-
-        window = FocusWindow($"Kariyer planı: {current.DisplayName}", content, 640, 760);
-        RegisterFocusRefresh(window, () => { Refresh(); FillChoices(current); });
-        Refresh();
-    }
+    void ShowFocusPlan(PlayerRecord player) => ShowDevelopmentCenter(player.Id);
 
     void ShowBulkFocusPlan(IReadOnlyList<PlayerRecord> players)
     {
@@ -701,67 +552,13 @@ public sealed partial class MainWindow
         FocusWindow("Toplu kariyer planı", content, 600, 360);
     }
 
-    void ShowFocusOverview()
-    {
-        var list = new ListBox { Height = 420 };
-        var ids = new List<int>();
-
-        void Refresh()
-        {
-            int selected = list.SelectedIndex;
-            ids.Clear();
-            var rows = new List<string>();
-            foreach (var (id, plan) in Store().Plans.OrderBy(p => p.Value.Name, StringComparer.CurrentCulture))
-            {
-                ids.Add(id);
-                string run = focusRunning.ContainsKey(id) ? "ÇALIŞIYOR" : plan.Active ? "otomatik" : "duruyor";
-                rows.Add($"{plan.Name} — {run} — {plan.Done}/{plan.Steps.Count} adım — biriken {plan.Saved:0.0} CA — " +
-                         $"en yüksek CA {plan.HighestCa}{(plan.Speed.Length > 0 ? $" — hız {plan.Speed}" : "")}" +
-                         (plan.LastGiven.Length > 0 ? $" — son: {plan.LastGiven}" : "") +
-                         (plan.Note.Length > 0 ? $" — {plan.Note}" : ""));
-            }
-            list.ItemsSource = rows;
-            if (selected < rows.Count) list.SelectedIndex = selected;
-        }
-
-        int? Selected() => list.SelectedIndex >= 0 && list.SelectedIndex < ids.Count ? ids[list.SelectedIndex] : null;
-
-        var open = FocusButton("Planı aç", () =>
-        {
-            if (Selected() is not { } id) return;
-            if (FocusRecordById(id) is { } record) ShowFocusPlan(record);
-            else FocusSay("Bu oyuncu yüklü kariyerde bulunamadı (Load Game yapılmış olmalı).");
-        });
-        var start = FocusButtonAsync("Başlat", async () =>
-        {
-            if (Selected() is not { } id) return;
-            if (FocusRecordById(id) is not { } record) { FocusSay("Bu oyuncu yüklü kariyerde bulunamadı."); return; }
-            await FocusStartAsync(record);
-            Refresh();
-        });
-        var stop = FocusButton("Durdur", () => { if (Selected() is { } id) FocusStop(id); });
-        var delete = FocusButton("Planı sil", () =>
-        {
-            if (Selected() is not { } id) return;
-            focusRunning.Remove(id);
-            Store().Plans.Remove(id);
-            SaveFocus();
-            RefreshFocusWindows();
-        });
-
-        var content = new StackPanel { Spacing = 8, Margin = new Thickness(12) };
-        content.Children.Add(FocusLabel("Planı olan tüm oyuncular", true));
-        content.Children.Add(list);
-        content.Children.Add(FocusRow(open, start, stop, delete, FocusButton("Ayarlar", ShowFocusSettings)));
-        var window = FocusWindow("Kariyer planları", content, 900, 560);
-        RegisterFocusRefresh(window, Refresh);
-        Refresh();
-    }
+    void ShowFocusOverview() => ShowDevelopmentCenter(null);
 
     void ShowFocusSettings()
     {
         var s = Store().Settings;
         var autoResume = new CheckBox { Content = "Kariyer yüklenince planlar otomatik devam etsin", IsChecked = s.AutoResume };
+        var openCenter = new CheckBox { Content = "Load Game sonrası Gelişim Merkezi'ni aç", IsChecked = s.OpenCenterOnLoad };
         var guard = new TextBox { Text = s.Guard.ToString(CultureInfo.InvariantCulture), Width = 70 };
         var minAuto = new TextBox { Text = s.MinAutoCa.ToString(CultureInfo.InvariantCulture), Width = 70 };
         var noRca = new TextBox { Text = s.NoRcaCa.ToString(CultureInfo.InvariantCulture), Width = 70 };
@@ -782,6 +579,7 @@ public sealed partial class MainWindow
             var speedText = oldSpeed.Text?.Trim() ?? "1";
             if (ParseSpeed(speedText) is not { } sp || sp != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(sp)) { FocusSay("Yaş sınırından sonraki hız 1 ile 20 arasında olmalı."); return; }
             s.AutoResume = autoResume.IsChecked == true;
+            s.OpenCenterOnLoad = openCenter.IsChecked == true;
             s.Guard = g; s.MinAutoCa = min; s.NoRcaCa = nr;
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
             SaveFocus();
@@ -792,6 +590,7 @@ public sealed partial class MainWindow
 
         var content = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         content.Children.Add(autoResume);
+        content.Children.Add(openCenter);
         content.Children.Add(FocusRow(FocusLabel("Geri çekme koruması: önerilen CA, CA'yı bu kadar geçerse bekle (0 = kapalı)"), guard));
         content.Children.Add(FocusRow(FocusLabel("Otomatik maliyette en düşük CA"), minAuto));
         content.Children.Add(FocusRow(FocusLabel("CA'ya etkisi olmayan özellikler (gizli, karakter) için CA"), noRca));
