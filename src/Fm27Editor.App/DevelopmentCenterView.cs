@@ -135,12 +135,12 @@ public sealed partial class MainWindow
 
     static readonly Dictionary<string, string> RoleNamesTr = new()
     {
-        ["Goalkeeper"] = "Kaleci", ["BallPlayingGoalkeeper"] = "Oyun Kurucu Kaleci", ["NoNonsenseGoalkeeper"] = "Risksiz Kaleci",
+        ["Goalkeeper"] = "Kaleci", ["BallPlayingGoalkeeper"] = "Ayağı İyi Kaleci", ["NoNonsenseGoalkeeper"] = "Risksiz Oynayan Kaleci",
         ["LineHoldingKeeper"] = "Çizgide Kalan Kaleci", ["SweeperKeeper"] = "Libero Kaleci",
-        ["CentreBack"] = "Stoper", ["BallPlayingCentreBack"] = "Oyun Kurucu Stoper", ["NoNonsenseCentreBack"] = "Risksiz Stoper",
-        ["WideCentreBack"] = "Geniş Stoper", ["AdvancedCentreBack"] = "İleri Çıkan Stoper", ["OverlappingCentreBack"] = "Bindiren Stoper",
+        ["CentreBack"] = "Stoper", ["BallPlayingCentreBack"] = "Ayağı İyi Stoper", ["NoNonsenseCentreBack"] = "Çakılı Stoper",
+        ["WideCentreBack"] = "Kenar Stoper", ["AdvancedCentreBack"] = "Topla Çıkan Stoper", ["OverlappingCentreBack"] = "Çizgiden Bindiren Stoper",
         ["CoveringCentreBack"] = "Kapatan Stoper", ["StoppingCentreBack"] = "Önde Karşılayan Stoper",
-        ["CoveringWideCentreBack"] = "Kapatan Geniş Stoper", ["StoppingWideCentreBack"] = "Önde Karşılayan Geniş Stoper",
+        ["CoveringWideCentreBack"] = "Kapatan Kenar Stoper", ["StoppingWideCentreBack"] = "Önde Karşılayan Kenar Stoper",
         ["FullBack"] = "Bek", ["InsideFullBack"] = "İçe Kayan Bek", ["HoldingFullBack"] = "Geride Kalan Bek", ["PressingFullBack"] = "Baskı Yapan Bek",
         ["WingBack"] = "Kanat Bek", ["InsideWingBack"] = "İçe Kayan Kanat Bek", ["PlaymakingWingBack"] = "Oyun Kurucu Kanat Bek",
         ["AdvancedWingBack"] = "İleri Çıkan Kanat Bek", ["HoldingWingBack"] = "Geride Kalan Kanat Bek", ["PressingWingBack"] = "Baskı Yapan Kanat Bek",
