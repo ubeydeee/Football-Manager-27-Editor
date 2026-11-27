@@ -319,11 +319,12 @@ public sealed partial class MainWindow
         }
         if (backend.Data is null) { FocusSay("Önce Load Game ile kariyeri yükle."); return; }
         var session = backend.Session;
+        EnsureMovesReader();
 
         // ---------- Sol: oyuncu listesi ----------
         var filter = new ComboBox
         {
-            ItemsSource = new[] { "Planı olanlar", "Arama: tüm oyuncular", "Genç yetenekler (21 yaş ve altı)" },
+            ItemsSource = new[] { "Planı olanlar", "Arama: tüm oyuncular", "Genç yetenekler (21 yaş ve altı)", "Uyarısı olanlar", "Kulübüm" },
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         var search = new TextBox { Watermark = "Oyuncu veya kulüp ara…" };
@@ -344,6 +345,7 @@ public sealed partial class MainWindow
             var right = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Right };
             right.Children.Add(DevText($"{p.CurrentAbility} / {p.PotentialAbility}", 12.5, DevPurple, true));
             if (status.Length > 0) right.Children.Add(DevPill(plan is null ? status : $"{plan.Done}/{plan.Steps.Count}", DevStatusColor(status)));
+            if (plan is not null && FocusWarning(p, plan) is { } warning) right.Children.Add(DevPill(warning, DevAmber));
             Grid.SetColumn(right, 1);
             grid.Children.Add(left);
             grid.Children.Add(right);
@@ -361,7 +363,22 @@ public sealed partial class MainWindow
                 var all = data?.Players ?? [];
                 string text = (search.Text ?? "").Trim();
                 IEnumerable<PlayerRecord> found;
-                if (filter.SelectedIndex == 0)
+                if (filter.SelectedIndex is 3 or 4)
+                {
+                    ulong? club = filter.SelectedIndex == 4 ? MyClubAddress() : null;
+                    var byId = new Dictionary<int, PlayerRecord>();
+                    foreach (var p in all)
+                    {
+                        if (p.Id is not { } i) continue;
+                        if (filter.SelectedIndex == 4 ? p.Club?.Address == club && club is not null
+                                                      : plans.TryGetValue(i, out var pl) && pl.Steps.Count > 0)
+                            byId.TryAdd(i, p);
+                    }
+                    found = byId.Values.Select(p => session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p);
+                    if (filter.SelectedIndex == 3)
+                        found = found.Where(p => plans.TryGetValue(p.Id!.Value, out var pl) && FocusWarning(p, pl) is not null).ToList();
+                }
+                else if (filter.SelectedIndex == 0)
                 {
                     var byId = new Dictionary<int, PlayerRecord>();
                     foreach (var p in all) if (p.Id is { } i && plans.TryGetValue(i, out var pl) && (pl.Steps.Count > 0 || pl.Active)) byId.TryAdd(i, p);
@@ -386,7 +403,7 @@ public sealed partial class MainWindow
                                              p.ClubName.Contains(text, StringComparison.CurrentCultureIgnoreCase));
                 // The list read at Load Game is older; show the current CA of the players on screen.
                 var listed = found.Where(p => p.Id is not null)
-                    .Select(p => filter.SelectedIndex != 0 && session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p)
+                    .Select(p => filter.SelectedIndex is 1 or 2 && session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p)
                     .OrderBy(p => p.DisplayName, StringComparer.CurrentCulture).ToList();
                 if (filter.SelectedIndex == 2) listed = listed.OrderByDescending(p => p.PotentialAbility).ToList();
                 peopleIds.Clear();
@@ -441,6 +458,8 @@ public sealed partial class MainWindow
         var target = new TextBox { Watermark = "+1", Width = 64 };
         ToolTip.SetTip(target, "Boş: tek +1. Sayı: özellik bu değere ulaşana kadar +1 (ör. 15).");
         var count = new TextBox { Text = "1", Width = 56 };
+        var minCa = new TextBox { Watermark = "yok", Width = 64 };
+        ToolTip.SetTip(minCa, "Koşul: eklenen adımlar oyuncunun CA'sı bu değere ulaşınca başlar. Boş: hemen.");
         var template = new ComboBox { ItemsSource = AllTemplates(), SelectedIndex = 0, Width = 250 };
         var templateName = new TextBox { Watermark = "Şablon adı", Width = 170 };
         var roleBox = new ComboBox { Width = 560, MaxDropDownHeight = 420 };
@@ -594,7 +613,7 @@ public sealed partial class MainWindow
             {
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("26,*,Auto") };
                 var icon = DevText(i < plan.Done ? "✓" : i == plan.Done ? "►" : "•", 13, i < plan.Done ? DevGreen : i == plan.Done ? DevAmber : UiKit.TextMuted, true);
-                var text = DevText($"{i + 1}. {FocusName(s.Key)} {(s.Target > 0 ? $"→ {s.Target}" : "+1")}", 13,
+                var text = DevText($"{i + 1}. {FocusName(s.Key)} {(s.Target > 0 ? $"→ {s.Target}" : "+1")}{(s.MinCa > 0 ? $"  [CA ≥ {s.MinCa}]" : "")}", 13,
                     i < plan.Done ? UiKit.TextMuted : UiKit.TextPrimary);
                 string costText;
                 if (i < plan.Done) costText = "tamam";
@@ -731,7 +750,8 @@ public sealed partial class MainWindow
             { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
             if (!int.TryParse(count.Text, out int times) || times < 1 || times > 20) { FocusSay("Adet 1 ile 20 arasında olmalı."); return; }
             if (goal > 0) times = 1;
-            plan.Steps.AddRange(Enumerable.Range(0, times).Select(_ => new FocusStep { Key = chosen.Key, Ca = cost, Target = goal }));
+            if (ParseCondition() is not { } condition) return;
+            plan.Steps.AddRange(Enumerable.Range(0, times).Select(_ => new FocusStep { Key = chosen.Key, Ca = cost, Target = goal, MinCa = condition }));
             Changed();
         });
         add.Classes.Add("accent");
@@ -741,7 +761,10 @@ public sealed partial class MainWindow
             if (ParseStepCa(ca.Text) is not { } cost) { FocusSay("CA boş/oto ya da 1-50 arası bir sayı olmalı."); return; }
             if (!int.TryParse(rounds.Text, out int times) || times < 1 || times > 10) { FocusSay("Tur 1 ile 10 arasında olmalı."); return; }
             if (template.SelectedItem is not FocusTemplateItem chosenTemplate) return;
-            plan.Steps.AddRange(ExpandTemplate(chosenTemplate, times, cost));
+            if (ParseCondition() is not { } condition) return;
+            var expanded = ExpandTemplate(chosenTemplate, times, cost).ToList();
+            if (condition > 0) foreach (var st in expanded) st.MinCa = condition;
+            plan.Steps.AddRange(expanded);
             Changed();
         });
 
@@ -789,6 +812,15 @@ public sealed partial class MainWindow
             FocusSay($"{RoleNameTr(rc.Role.Id)} için {added.Count} adım eklendi (en fazla {budget:0.0} CA).");
         });
         makeRolePlan.Classes.Add("accent");
+
+        int? ParseCondition()
+        {
+            var text = (minCa.Text ?? "").Trim();
+            if (text.Length == 0) return 0;
+            if (int.TryParse(text, out int value) && value >= 1 && value <= 200) return value;
+            FocusSay("Koşul (CA ≥) 1 ile 200 arasında olmalı ya da boş kalmalı.");
+            return null;
+        }
 
         void Move(int by)
         {
@@ -886,6 +918,7 @@ public sealed partial class MainWindow
         var addBody = new StackPanel { Spacing = 8 };
         addBody.Children.Add(stat);
         addBody.Children.Add(FocusRow(FocusLabel("CA"), ca, FocusLabel("Hedef"), target, FocusLabel("Adet"), count, add));
+        addBody.Children.Add(FocusRow(FocusLabel("Koşul: CA ≥"), minCa));
         addBody.Children.Add(preview);
         addBody.Children.Add(FocusRow(FocusLabel("Şablon"), template));
         addBody.Children.Add(FocusRow(FocusLabel("Tur"), rounds, addTemplate));
@@ -925,6 +958,7 @@ public sealed partial class MainWindow
         Button WideButton(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
         leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (kadroda seçtiklerine)", () =>
             FocusSay("Toplu plan için kadro ekranında oyuncuları işaretle, Presets kartındaki 'Toplu kariyer planı'na bas."))));
+        leftBottom.Children.Add(WideButton(FocusButton("Kadro gelişim panosu", ShowSquadBoard)));
         leftBottom.Children.Add(WideButton(FocusButton("Ayarlar", ShowFocusSettings)));
         DockPanel.SetDock(leftTop, Dock.Top);
         DockPanel.SetDock(leftBottom, Dock.Bottom);

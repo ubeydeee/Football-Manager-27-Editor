@@ -21,6 +21,8 @@ public sealed partial class MainWindow
         public string Key { get; set; } = "";
         public int Ca { get; set; }
         public int Target { get; set; }
+        // The step waits until the player's CA reaches this value (0 = no condition).
+        public int MinCa { get; set; }
     }
 
     sealed class FocusPlan
@@ -61,6 +63,10 @@ public sealed partial class MainWindow
         public string OldSpeed { get; set; } = "1";
         public bool OpenCenterOnLoad { get; set; } = true;
         public int RoleMaxPerAttribute { get; set; } = 4;
+        public bool AutoYouth { get; set; }
+        public int AutoYouthMaxAge { get; set; } = 21;
+        public int AutoYouthMinPa { get; set; } = 140;
+        public string AutoYouthSpeed { get; set; } = "2";
     }
 
     sealed class FocusStore
@@ -68,6 +74,8 @@ public sealed partial class MainWindow
         public Dictionary<int, FocusPlan> Plans { get; set; } = [];
         public FocusSettings Settings { get; set; } = new();
         public List<FocusCustomTemplate> Templates { get; set; } = [];
+        // Squad board starting point per player: "yyyy-MM-dd|CA|PA".
+        public Dictionary<int, string> Baselines { get; set; } = [];
     }
 
     sealed class FocusShare
@@ -121,7 +129,75 @@ public sealed partial class MainWindow
         new("M:MidfielderCentral", "Mevki: Merkez Orta Saha"), new("M:MidfielderRight", "Mevki: Sağ Orta Saha"),
         new("M:AttackingMidLeft", "Mevki: Sol Kanat (OOS)"), new("M:AttackingMidCentral", "Mevki: Ofansif Orta Saha"),
         new("M:AttackingMidRight", "Mevki: Sağ Kanat (OOS)"), new("M:Striker", "Mevki: Forvet"),
+        new("T:0", "Karakteristik: Sol kanattan topla koşar"),
+        new("T:1", "Karakteristik: Sağ kanattan topla koşar"),
+        new("T:2", "Karakteristik: Merkezden topla koşar"),
+        new("T:3", "Karakteristik: Rakip ceza sahasına girer"),
+        new("T:4", "Karakteristik: Kanallara koşar"),
+        new("T:5", "Karakteristik: Her fırsatta ileri çıkar"),
+        new("T:6", "Karakteristik: Kısa ve basit pas yapar"),
+        new("T:7", "Karakteristik: Sık sık öldürücü pas dener"),
+        new("T:8", "Karakteristik: Kaleyi Uzaktan Yoklar"),
+        new("T:9", "Karakteristik: Sert şut çeker"),
+        new("T:10", "Karakteristik: Plase vurur"),
+        new("T:11", "Karakteristik: Falso verir"),
+        new("T:12", "Karakteristik: Kaleciyi çalımlamayı sever"),
+        new("T:13", "Karakteristik: Ofsayt taktiğini bozmaya çalışır"),
+        new("T:14", "Karakteristik: Dış ayağını kullanır"),
+        new("T:15", "Karakteristik: Rakibini yakın markaja alır"),
+        new("T:16", "Karakteristik: Rakibini kışkırtır (olumsuz)"),
+        new("T:17", "Karakteristik: Hakemlere itiraz eder (olumsuz)"),
+        new("T:18", "Karakteristik: Sırtı dönük oynar"),
+        new("T:19", "Karakteristik: Topu almak için geriye gelir"),
+        new("T:20", "Karakteristik: Verkaç Yapar"),
+        new("T:21", "Karakteristik: Kaleciyi aşırtmayı sever"),
+        new("T:22", "Karakteristik: Maçın Temposuna Yön Verir"),
+        new("T:23", "Karakteristik: Rövaşata dener"),
+        new("T:24", "Karakteristik: Gol atmak yerine pas arar"),
+        new("T:25", "Karakteristik: Ara pas vermez"),
+        new("T:26", "Karakteristik: Oyunu durdurur"),
+        new("T:27", "Karakteristik: Topu rakibin yanından geçirip koşar"),
+        new("T:28", "Karakteristik: Çalımdan önce topu sağ ayağına alır"),
+        new("T:29", "Karakteristik: Çalımdan önce topu sol ayağına alır"),
+        new("T:30", "Karakteristik: Topla fazla oyalanır (olumsuz)"),
+        new("T:31", "Karakteristik: Ceza sahasına geç girer"),
+        new("T:32", "Karakteristik: Zor durumdan oyunla çıkmaya çalışır"),
+        new("T:33", "Karakteristik: Her zaman geride kalır"),
+        new("T:34", "Karakteristik: Zayıf Ayağını Kullanmaktan Kaçınır (olumsuz)"),
+        new("T:35", "Karakteristik: Hareket dener"),
+        new("T:36", "Karakteristik: Kaleye Uzak Frikiklerde Kaleyi Yoklar"),
+        new("T:37", "Karakteristik: Kayarak müdahaleye girer"),
+        new("T:38", "Karakteristik: Kayarak müdahaleye girmez"),
+        new("T:39", "Karakteristik: İçe kat eder"),
+        new("T:40", "Karakteristik: Çizgiye yakın oynar"),
+        new("T:41", "Karakteristik: Seyirciyi coşturur"),
+        new("T:42", "Karakteristik: İlk vuruşta şut dener"),
+        new("T:43", "Karakteristik: Uzun pas dener"),
+        new("T:44", "Karakteristik: Topun ayağına gelmesini sever"),
+        new("T:45", "Karakteristik: Serbest vuruşları sert kullanır"),
+        new("T:46", "Karakteristik: Sürekli Çalım Atmayı Dener"),
+        new("T:47", "Karakteristik: Topu diğer kanada aktarmayı sever"),
+        new("T:50", "Karakteristik: Uzun ve düz taç atar"),
+        new("T:51", "Karakteristik: Sık Sık Topla Beraber Koşar"),
+        new("T:52", "Karakteristik: Nadiren topla koşar"),
+        new("T:53", "Karakteristik: Zayıf ayağını geliştirmeye çalışır"),
+        new("T:54", "Karakteristik: Sabit hedef santrfor"),
+        new("T:55", "Karakteristik: Kontra atak için uzun taç kullanır"),
+        new("T:56", "Karakteristik: Uzaktan şut çekmekten kaçınır"),
+        new("T:57", "Karakteristik: Sol kanattan içe kat eder"),
+        new("T:58", "Karakteristik: Sağ kanattan içe kat eder"),
+        new("T:59", "Karakteristik: Erken orta yapar"),
+        new("T:60", "Karakteristik: Topu savunmadan çıkarır"),
     ];
+
+    // Set while a game is connected; reads a player's preferred-move bits for "T:" steps.
+    static Func<PlayerRecord, ulong?>? focusMovesReader;
+
+    void EnsureMovesReader()
+    {
+        var session = backend.Session;
+        focusMovesReader = player => new PreferredMovesAccess(session.Memory, session.Profile, session.ModuleBase).Read(player);
+    }
 
     List<FocusTemplateItem> AllTemplates() =>
         FocusTemplates.Select(t => new FocusTemplateItem(t.Name, t.Keys.Select(k => new FocusStep { Key = k }).ToList(), false))
@@ -256,6 +332,7 @@ public sealed partial class MainWindow
 
     static int FocusValue(PlayerRecord player, string key) => key[0] switch
     {
+        'T' => focusMovesReader?.Invoke(player) is { } bits && ((bits >> int.Parse(key[2..])) & 1) == 1 ? 20 : 0,
         'P' => player.PersonalityValue(Enum.Parse<PersonalityAttribute>(key[2..])),
         'M' => player.Position(Enum.Parse<PlayerPosition>(key[2..])),
         _ => player.Attribute(Enum.Parse<PlayerAttribute>(key[2..])),
@@ -269,12 +346,19 @@ public sealed partial class MainWindow
         {
             if (key[0] == 'P') session.Writer.SetPersonality(player, Enum.Parse<PersonalityAttribute>(name), value);
             else if (key[0] == 'M') session.Writer.SetPosition(player, Enum.Parse<PlayerPosition>(name), value);
+            else if (key[0] == 'T')
+            {
+                var access = new PreferredMovesAccess(session.Memory, session.Profile, session.ModuleBase);
+                ulong current = access.Read(player) ?? throw new InvalidOperationException("Karakteristikler okunamadı");
+                access.Set(player, current, (current & PreferredMovesAccess.Editable) | (1UL << int.Parse(name)));
+            }
             else session.Writer.SetAttribute(player, Enum.Parse<PlayerAttribute>(name), value);
         });
     }
 
     static string StepText(FocusStep step) =>
-        $"{FocusName(step.Key)} {(step.Target > 0 ? $"→ {step.Target}" : "+1")}  ({(step.Ca > 0 ? $"{step.Ca} CA" : "oto")})";
+        $"{FocusName(step.Key)} {(step.Target > 0 ? $"→ {step.Target}" : "+1")}  ({(step.Ca > 0 ? $"{step.Ca} CA" : "oto")})" +
+        (step.MinCa > 0 ? $"  [CA ≥ {step.MinCa}]" : "");
 
     // ---------- Çalıştırma ----------
 
@@ -284,6 +368,7 @@ public sealed partial class MainWindow
         try
         {
             if (backend.SaveChanged || backend.Data is not { } data || !backend.Session.CanWrite) return;
+            EnsureMovesReader();
             if (!ReferenceEquals(data, focusData))
             {
                 // Load Game: every address changed, so the running list starts again.
@@ -342,6 +427,8 @@ public sealed partial class MainWindow
             }
             catch (Exception ex) { FocusSay($"Kariyer planı ({plan.Name}): {UserMessage.For(ex)}"); }
         }
+        try { await FocusAutoYouthAsync(data); }
+        catch (Exception ex) { FocusSay($"Otomatik genç planı: {UserMessage.For(ex)}"); }
         if (resumed > 0 || skipped.Count > 0)
             FocusSay($"Kariyer planı: {resumed} oyuncu otomatik devam ediyor." +
                 (skipped.Count > 0 ? $" Farklı kariyer olabileceği için başlatılmadı: {string.Join(", ", skipped.Take(3))}. Doğruysa Başlat'a bas." : ""));
@@ -387,6 +474,7 @@ public sealed partial class MainWindow
             int goal = step.Target > 0 ? Math.Clamp(step.Target, 1, 20) : 20;
             // A value already at its goal costs nothing; go on to the next step.
             if (value >= goal) { plan.Done++; changed = true; continue; }
+            if (step.MinCa > 0 && fresh.CurrentAbility < step.MinCa) { note = $"Koşul: sıradaki adım CA {step.MinCa} olunca başlar"; break; }
             double cost = StepCost(fresh, step);
             if (plan.Saved + 1e-9 < cost) { note = $"Sıradaki adım için {cost:0.0} CA gerekiyor"; break; }
             int recommended = RcaCalculator.Calculate(fresh);
@@ -403,7 +491,13 @@ public sealed partial class MainWindow
             changed = true;
         }
         if (plan.Done >= plan.Steps.Count && plan.Steps.Count > 0) note = "Plan tamamlandı";
-        if (note != plan.Note) { plan.Note = note; changed = true; }
+        if (note != plan.Note)
+        {
+            if (note == "Plan tamamlandı" || note.StartsWith("Koruma", StringComparison.Ordinal))
+                FocusSay($"Kariyer planı uyarısı: {now.DisplayName}: {note}");
+            plan.Note = note;
+            changed = true;
+        }
         return changed;
     }
 
@@ -619,6 +713,10 @@ public sealed partial class MainWindow
         var ageLimit = new TextBox { Text = s.AgeLimit.ToString(CultureInfo.InvariantCulture), Width = 70 };
         var oldSpeed = new TextBox { Text = s.OldSpeed, Width = 70 };
         var rolePer = new TextBox { Text = s.RoleMaxPerAttribute.ToString(CultureInfo.InvariantCulture), Width = 70 };
+        var autoYouth = new CheckBox { Content = "Kulübümdeki gençlere otomatik plan (Load Game sonrası, planı olmayanlara)", IsChecked = s.AutoYouth };
+        var youthAge = new TextBox { Text = s.AutoYouthMaxAge.ToString(CultureInfo.InvariantCulture), Width = 60 };
+        var youthPa = new TextBox { Text = s.AutoYouthMinPa.ToString(CultureInfo.InvariantCulture), Width = 60 };
+        var youthSpeed = new TextBox { Text = s.AutoYouthSpeed, Width = 60 };
 
         static double? Number(string? text) =>
             double.TryParse((text ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
@@ -631,6 +729,10 @@ public sealed partial class MainWindow
             if (Number(noRca.Text) is not { } nr || nr < 0.1 || nr > 50) { FocusSay("CA'ya etkisi olmayan özellik maliyeti 0.1 ile 50 arasında olmalı."); return; }
             if (!int.TryParse(ageLimit.Text, out int age) || age < 15 || age > 45) { FocusSay("Yaş sınırı 15 ile 45 arasında olmalı."); return; }
             if (!int.TryParse(rolePer.Text, out int per) || per < 1 || per > 19) { FocusSay("Rol planında özellik başına puan 1 ile 19 arasında olmalı."); return; }
+            if (!int.TryParse(youthAge.Text, out int yAge) || yAge < 15 || yAge > 30) { FocusSay("Genç yaş sınırı 15 ile 30 arasında olmalı."); return; }
+            if (!int.TryParse(youthPa.Text, out int yPa) || yPa < 1 || yPa > 200) { FocusSay("Genç PA sınırı 1 ile 200 arasında olmalı."); return; }
+            var ySpeed = youthSpeed.Text?.Trim() ?? "";
+            if (ySpeed.Length > 0 && (ParseSpeed(ySpeed) is not { } ys || ys != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(ys))) { FocusSay("Genç hızı 1 ile 20 arasında olmalı (boş = değiştirme)."); return; }
             var speedText = oldSpeed.Text?.Trim() ?? "1";
             if (ParseSpeed(speedText) is not { } sp || sp != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(sp)) { FocusSay("Yaş sınırından sonraki hız 1 ile 20 arasında olmalı."); return; }
             s.AutoResume = autoResume.IsChecked == true;
@@ -638,6 +740,7 @@ public sealed partial class MainWindow
             s.Guard = g; s.MinAutoCa = min; s.NoRcaCa = nr;
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
             s.RoleMaxPerAttribute = per;
+            s.AutoYouth = autoYouth.IsChecked == true; s.AutoYouthMaxAge = yAge; s.AutoYouthMinPa = yPa; s.AutoYouthSpeed = ySpeed;
             SaveFocus();
             if (s.AgeRule) FocusAgeRule();
             FocusSay("Kariyer planı ayarları kaydedildi.");
@@ -654,7 +757,10 @@ public sealed partial class MainWindow
         content.Children.Add(ageRule);
         content.Children.Add(FocusRow(FocusLabel("Bu yaş ve üstü"), ageLimit, FocusLabel("hız"), oldSpeed, FocusLabel("olsun (1 = normal)")));
         content.Children.Add(FocusLabel("Yaş kuralı hız verilmiş bütün oyunculara uygulanır, kariyer planı olmayanlara da."));
+        content.Children.Add(autoYouth);
+        content.Children.Add(FocusRow(FocusLabel("Yaş en fazla"), youthAge, FocusLabel("PA en az"), youthPa, FocusLabel("hız"), youthSpeed));
+        content.Children.Add(FocusLabel("Gence, mevkisindeki en uygun 'topa sahipken' rolüne göre PA'ya kadar plan kurulur ve başlatılır."));
         content.Children.Add(save);
-        window = FocusWindow("Kariyer planı ayarları", content, 640, 420);
+        window = FocusWindow("Kariyer planı ayarları", content, 700, 560);
     }
 }
