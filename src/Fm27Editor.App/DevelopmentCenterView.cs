@@ -341,7 +341,8 @@ public sealed partial class MainWindow
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 3, 16, 3) };
             var left = new StackPanel { Spacing = 1 };
             left.Children.Add(DevText(p.DisplayName, 13.5, UiKit.TextPrimary, true));
-            left.Children.Add(DevText($"{p.Age?.ToString() ?? "?"} yaş · {p.ClubName}", 11.5, UiKit.TextMuted));
+            int? age = listDate is { } d ? p.AgeOn(d) : p.Age;
+            left.Children.Add(DevText($"{age?.ToString() ?? "?"} yaş · {p.ClubName}", 11.5, UiKit.TextMuted));
             var right = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Right };
             right.Children.Add(DevText($"{p.CurrentAbility} / {p.PotentialAbility}", 12.5, DevPurple, true));
             if (status.Length > 0) right.Children.Add(DevPill(plan is null ? status : $"{plan.Done}/{plan.Steps.Count}", DevStatusColor(status)));
@@ -352,12 +353,14 @@ public sealed partial class MainWindow
             return grid;
         }
 
+        DateOnly? listDate = null;
         bool fillingPeople = false;
         void FillPeople()
         {
             fillingPeople = true;
             try
             {
+                try { listDate = session.ReadGameDate(); } catch (Exception) { listDate = null; }
                 var data = backend.Data;
                 var plans = Store().Plans;
                 var all = data?.Players ?? [];
