@@ -91,7 +91,7 @@ public sealed partial class MainWindow
         public Dictionary<string, int> Values = [];
     }
 
-    sealed record RoleChoice(RoleDefinition Role, string Text)
+    sealed record RoleChoice(PhaseRole Role, PlayerPosition Position, string Text)
     {
         public override string ToString() => Text;
     }
@@ -121,51 +121,116 @@ public sealed partial class MainWindow
         return projection;
     }
 
-    /// <summary>The editor's role score: average of the primary attributes × 3 plus average of the secondary ones × 2 (out of 100).</summary>
-    static double RoleScoreOf(RoleDefinition role, PlayerRecord player, FocusProjection? projection)
+    static PhaseRoleRatings? focusCatalog;
+    static bool focusCatalogTried;
+
+    /// <summary>The FM27 role catalog bundled with the editor (roles per position, in and out of possession).</summary>
+    static PhaseRoleRatings? Catalog()
     {
-        int Value(PlayerAttribute attribute) =>
-            projection is not null && projection.Values.TryGetValue("A:" + attribute, out int v) ? v : player.Attribute(attribute);
-        return role.Primary.Average(a => (double)Value(a)) * 3 + role.Secondary.Average(a => (double)Value(a)) * 2;
+        if (focusCatalogTried) return focusCatalog;
+        focusCatalogTried = true;
+        try { focusCatalog = LoadBundledRoleCatalog(); } catch (Exception) { focusCatalog = null; }
+        return focusCatalog;
     }
 
-    /// <summary>Roles of the groups the player can play (familiarity 15 or more); every outfield role when none is that high.</summary>
-    static IEnumerable<RoleDefinition> RolesFor(PlayerRecord player)
+    static readonly Dictionary<string, string> RoleNamesTr = new()
     {
-        if (player.Position(PlayerPosition.Goalkeeper) >= 15) return RoleScores.All.Where(r => r.Group == RoleGroup.Goalkeeper);
-        var groups = new HashSet<RoleGroup>();
-        void Add(RoleGroup group, params PlayerPosition[] positions)
-        {
-            if (positions.Any(p => player.Position(p) >= 15)) groups.Add(group);
-        }
-        Add(RoleGroup.Defence, PlayerPosition.DefenderLeft, PlayerPosition.DefenderCentral, PlayerPosition.DefenderRight,
-            PlayerPosition.WingBackLeft, PlayerPosition.WingBackRight);
-        Add(RoleGroup.Midfield, PlayerPosition.DefensiveMidfielder, PlayerPosition.MidfielderCentral);
-        Add(RoleGroup.Wing, PlayerPosition.MidfielderLeft, PlayerPosition.MidfielderRight, PlayerPosition.AttackingMidLeft, PlayerPosition.AttackingMidRight);
-        Add(RoleGroup.Attack, PlayerPosition.AttackingMidCentral, PlayerPosition.Striker);
-        return groups.Count == 0
-            ? RoleScores.All.Where(r => r.Group != RoleGroup.Goalkeeper)
-            : RoleScores.All.Where(r => groups.Contains(r.Group));
+        ["Goalkeeper"] = "Kaleci", ["BallPlayingGoalkeeper"] = "Oyun Kurucu Kaleci", ["NoNonsenseGoalkeeper"] = "Risksiz Kaleci",
+        ["LineHoldingKeeper"] = "Çizgide Kalan Kaleci", ["SweeperKeeper"] = "Libero Kaleci",
+        ["CentreBack"] = "Stoper", ["BallPlayingCentreBack"] = "Oyun Kurucu Stoper", ["NoNonsenseCentreBack"] = "Risksiz Stoper",
+        ["WideCentreBack"] = "Geniş Stoper", ["AdvancedCentreBack"] = "İleri Çıkan Stoper", ["OverlappingCentreBack"] = "Bindiren Stoper",
+        ["CoveringCentreBack"] = "Kapatan Stoper", ["StoppingCentreBack"] = "Önde Karşılayan Stoper",
+        ["CoveringWideCentreBack"] = "Kapatan Geniş Stoper", ["StoppingWideCentreBack"] = "Önde Karşılayan Geniş Stoper",
+        ["FullBack"] = "Bek", ["InsideFullBack"] = "İçe Kayan Bek", ["HoldingFullBack"] = "Geride Kalan Bek", ["PressingFullBack"] = "Baskı Yapan Bek",
+        ["WingBack"] = "Kanat Bek", ["InsideWingBack"] = "İçe Kayan Kanat Bek", ["PlaymakingWingBack"] = "Oyun Kurucu Kanat Bek",
+        ["AdvancedWingBack"] = "İleri Çıkan Kanat Bek", ["HoldingWingBack"] = "Geride Kalan Kanat Bek", ["PressingWingBack"] = "Baskı Yapan Kanat Bek",
+        ["DefensiveMidfielder"] = "Defansif Orta Saha", ["BoxToBoxMidfielder"] = "Box-to-Box Orta Saha", ["BoxToBoxPlaymaker"] = "Box-to-Box Oyun Kurucu",
+        ["DeepLyingPlaymaker"] = "Derin Oyun Kurucu", ["HalfBack"] = "Half-Back (Stoperler Arasına Düşen)",
+        ["DroppingDefensiveMidfielder"] = "Geriye Düşen Defansif Orta Saha", ["PressingDefensiveMidfielder"] = "Baskı Yapan Defansif Orta Saha",
+        ["ScreeningDefensiveMidfielder"] = "Perdeleyen Defansif Orta Saha", ["WideCoveringDefensiveMidfielder"] = "Kanadı Kapatan Defansif Orta Saha",
+        ["CentralMidfielder"] = "Merkez Orta Saha", ["MidfieldPlaymaker"] = "Oyun Kurucu Orta Saha",
+        ["WideCentralMidfielder"] = "Geniş Alanda Oynayan Merkez Orta Saha", ["PressingCentralMidfielder"] = "Baskı Yapan Merkez Orta Saha",
+        ["ScreeningCentralMidfielder"] = "Perdeleyen Merkez Orta Saha", ["WideCoveringCentralMidfielder"] = "Kanadı Kapatan Merkez Orta Saha",
+        ["ChannelMidfielder"] = "İç Merkez Orta Saha", ["AdvancedPlaymaker"] = "Ofansif Oyun Kurucu", ["AttackingMidfielder"] = "Ofansif Orta Saha",
+        ["WideMidfielder"] = "Kanat Orta Saha", ["TrackingWideMidfielder"] = "Takip Eden Kanat Orta Saha",
+        ["WideOutletWideMidfielder"] = "Kanatta Bekleyen Kanat Orta Saha",
+        ["Winger"] = "Kanat Oyuncusu", ["InsideWinger"] = "İç Kanat Oyuncusu", ["PlaymakingWinger"] = "Oyun Kurucu Kanat",
+        ["InsideForward"] = "Kanat Forvet", ["WideForward"] = "Dış Kanat Forvet", ["InsideOutletWinger"] = "İçeride Bekleyen Kanat",
+        ["WideOutletWinger"] = "Kanatta Bekleyen Kanat", ["TrackingWinger"] = "Takip Eden Kanat",
+        ["FreeRole"] = "Serbest Rol", ["SecondStriker"] = "İkinci Forvet",
+        ["CentralOutletAttackingMidfielder"] = "Merkezde Bekleyen Ofansif Orta Saha",
+        ["SplittingOutletAttackingMidfielder"] = "Arayı Açan Ofansif Orta Saha", ["TrackingAttackingMidfielder"] = "Takip Eden Ofansif Orta Saha",
+        ["CentreForward"] = "Santrfor", ["ChannelForward"] = "Kanala Koşan Forvet", ["DeepLyingForward"] = "Derin Forvet",
+        ["FalseNine"] = "Sahte 9", ["Poacher"] = "Fırsatçı Golcü", ["TargetForward"] = "Hedef Forvet",
+        ["CentralOutletCentreForward"] = "Merkezde Bekleyen Santrfor", ["SplittingOutletCentreForward"] = "Arayı Açan Santrfor",
+        ["TrackingCentreForward"] = "Takip Eden Santrfor",
+    };
+
+    static string RoleNameTr(string id) => RoleNamesTr.TryGetValue(id, out var name) ? name : id;
+    static string PhaseTr(PossessionPhase phase) => phase == PossessionPhase.InPossession ? "Topa sahipken" : "Top rakipteyken";
+    static string PositionTr(PlayerPosition position) => FocusName("M:" + position).Replace("Mevki: ", "");
+
+    /// <summary>
+    /// The positions the player plays (familiarity 15 or more, or his best one), one per role group of the catalog so the
+    /// same role is not listed twice for left and right.
+    /// </summary>
+    static List<PlayerPosition> PositionsFor(PlayerRecord player)
+    {
+        var all = Enum.GetValues<PlayerPosition>().Where(p => (int)p < player.Positions.Length).ToList();
+        var played = all.Where(p => player.Position(p) >= 15).ToList();
+        if (played.Count == 0) played = [all.MaxBy(p => player.Position(p))];
+        return played.GroupBy(PhaseRoleRatings.Group).Select(g => g.MaxBy(p => player.Position(p))).ToList();
     }
 
-    static (RoleDefinition Role, double Score) BestRoleOf(PlayerRecord player, FocusProjection? projection) =>
-        RolesFor(player).Select(r => (r, RoleScoreOf(r, player, projection))).MaxBy(x => x.Item2);
+    static double PhaseScore(PhaseRole role, PlayerPosition position, PlayerRecord player, byte[] raw, byte[] positions)
+    {
+        if (Catalog() is not { } catalog) return 0;
+        int familiarity = Math.Clamp((int)positions[(int)position], 1, 20);
+        return catalog.Score(raw, player.AttributeScale, position, familiarity, role) ?? 0;
+    }
+
+    static double RoleScoreOf(RoleChoice choice, PlayerRecord player, FocusProjection? projection) =>
+        PhaseScore(choice.Role, choice.Position, player, projection?.Raw ?? player.RawAttributes, projection?.Positions ?? player.Positions);
+
+    static List<RoleChoice> RoleChoicesFor(PlayerRecord player)
+    {
+        if (Catalog() is not { } catalog) return [];
+        var choices = new List<(RoleChoice Choice, double Score)>();
+        foreach (var position in PositionsFor(player))
+            foreach (var phase in new[] { PossessionPhase.InPossession, PossessionPhase.OutOfPossession })
+                foreach (var role in catalog.At(position, phase))
+                {
+                    var choice = new RoleChoice(role, position, "");
+                    double score = RoleScoreOf(choice, player, null);
+                    choices.Add((choice with { Text = $"{RoleNameTr(role.Id)}  ·  {PhaseTr(phase)}  ·  {PositionTr(position)}  ·  {score:0.0}" }, score));
+                }
+        return choices.OrderBy(x => x.Choice.Role.Phase).ThenByDescending(x => x.Score).Select(x => x.Choice).ToList();
+    }
+
+    /// <summary>The best in-possession role of the player, now or projected.</summary>
+    static (string Name, double Score) BestRoleOf(PlayerRecord player, FocusProjection? projection)
+    {
+        var best = RoleChoicesFor(player).Where(c => c.Role.Phase == PossessionPhase.InPossession)
+            .Select(c => (c, Score: RoleScoreOf(c, player, projection))).OrderByDescending(x => x.Score).FirstOrDefault();
+        return best.c is null ? ("-", 0) : ($"{RoleNameTr(best.c.Role.Id)} ({PositionTr(best.c.Position)})", best.Score);
+    }
 
     /// <summary>
     /// Spends <paramref name="budget"/> CA on the role's attributes, each time on the point that raises the role score the most
-    /// per CA it costs this player.
+    /// per CA it costs this player. Attributes the role wants low are never raised.
     /// </summary>
-    List<FocusStep> BuildRolePlan(PlayerRecord player, RoleDefinition role, double budget, FocusProjection projection)
+    List<FocusStep> BuildRolePlan(PlayerRecord player, RoleChoice choice, double budget, FocusProjection projection)
     {
         var settings = Store().Settings;
         int scale = Math.Max(1, player.AttributeScale);
-        var candidates = role.Primary.Concat(role.Secondary).Distinct().ToList();
+        var candidates = choice.Role.Attributes.Where(a => !a.LowerIsBetter).Select(a => a.Attribute).Distinct().ToList();
         var result = new List<FocusStep>();
         var added = new Dictionary<string, int>();
         int perAttribute = Math.Clamp(settings.RoleMaxPerAttribute, 1, 19);
         double spent = 0;
         for (int guard = 0; guard < 300; guard++)
         {
+            double current = PhaseScore(choice.Role, choice.Position, player, projection.Raw, projection.Positions);
             string? bestKey = null;
             double bestRatio = 0, bestCost = 0;
             int bestValue = 0;
@@ -174,8 +239,10 @@ public sealed partial class MainWindow
                 string key = "A:" + attribute;
                 int value = projection.Values.TryGetValue(key, out int known) ? known : player.Attribute(attribute);
                 if (value >= 20 || added.GetValueOrDefault(key) >= perAttribute) continue;
-                double gain = (role.Primary.Contains(attribute) ? 3.0 / role.Primary.Length : 0) +
-                              (role.Secondary.Contains(attribute) ? 2.0 / role.Secondary.Length : 0);
+                var raised = (byte[])projection.Raw.Clone();
+                raised[(int)attribute] = (byte)Math.Clamp((value + 1) * scale, 1, 100);
+                double gain = PhaseScore(choice.Role, choice.Position, player, raised, projection.Positions) - current;
+                if (gain <= 0) continue;
                 double raw = FocusCostRaw(projection.Raw, projection.Positions, scale, key);
                 double cost = raw < 0 ? Math.Max(0.1, settings.NoRcaCa) : Math.Max(Math.Max(0.1, settings.MinAutoCa), raw);
                 if (gain / cost > bestRatio) { bestRatio = gain / cost; bestKey = key; bestCost = cost; bestValue = value; }
@@ -373,7 +440,7 @@ public sealed partial class MainWindow
         var count = new TextBox { Text = "1", Width = 56 };
         var template = new ComboBox { ItemsSource = AllTemplates(), SelectedIndex = 0, Width = 250 };
         var templateName = new TextBox { Watermark = "Şablon adı", Width = 170 };
-        var roleBox = new ComboBox { Width = 460, MaxDropDownHeight = 420 };
+        var roleBox = new ComboBox { Width = 560, MaxDropDownHeight = 420 };
         var roleBudget = new TextBox { Watermark = "boşta kalan", Width = 100 };
         ToolTip.SetTip(roleBudget, "Bu role kaç CA harcansın. Boş: planda boşta kalan CA'nın hepsi.");
         var projection = DevText("", 12.5, UiKit.TextSecondary);
@@ -548,9 +615,10 @@ public sealed partial class MainWindow
             if (roleFilledFor != id)
             {
                 roleFilledFor = id;
-                roleBox.ItemsSource = RolesFor(p).Select(r => (r, Score: RoleScoreOf(r, p, null))).OrderByDescending(x => x.Score)
-                    .Select(x => new RoleChoice(x.r, $"{x.r.Code}  {x.r.Name}   ·   {x.Score:0.0}")).ToList();
-                roleBox.SelectedIndex = 0;
+                var roleChoices = RoleChoicesFor(p);
+                roleBox.ItemsSource = roleChoices;
+                roleBox.SelectedIndex = roleChoices.Count > 0 ? 0 : -1;
+                if (roleChoices.Count == 0) FocusSay("FM27 rol kataloğu bulunamadı; rol hedefi kullanılamıyor.");
             }
             finishText.Text = FinishEstimate(plan, planNeed, planLeft);
             chartHost.Content = HistoryChart(plan);
@@ -568,11 +636,11 @@ public sealed partial class MainWindow
             var changes = after.Values.Where(kv => kv.Value != FocusValue(p, kv.Key))
                 .Select(kv => $"{FocusName(kv.Key)} {FocusValue(p, kv.Key)}→{kv.Value}").ToList();
             string roleLine = roleBox.SelectedItem is RoleChoice rc
-                ? $"\nSeçili rol {rc.Role.Code}: {RoleScoreOf(rc.Role, p, null):0.0} → {RoleScoreOf(rc.Role, p, after):0.0}" : "";
+                ? $"\nSeçili rol {RoleNameTr(rc.Role.Id)} ({PhaseTr(rc.Role.Phase).ToLowerInvariant()}): {RoleScoreOf(rc, p, null):0.0} → {RoleScoreOf(rc, p, after):0.0}" : "";
             projection.Text = changes.Count == 0
-                ? $"Kalan adım yok. En iyi rol şimdi: {bestNow.Role.Code} {bestNow.Score:0.0}{roleLine}"
+                ? $"Kalan adım yok. En iyi rol şimdi: {bestNow.Name} {bestNow.Score:0.0}{roleLine}"
                 : $"Plan bitince önerilen CA: {rcaNow} → {rcaAfter}\n" +
-                  $"En iyi rol: {bestNow.Role.Code} {bestNow.Score:0.0} → {bestAfter.Role.Code} {bestAfter.Score:0.0}{roleLine}\n" +
+                  $"En iyi rol (topa sahipken): {bestNow.Name} {bestNow.Score:0.0} → {bestAfter.Name} {bestAfter.Score:0.0}{roleLine}\n" +
                   $"Değişenler: {string.Join(", ", changes)}";
         }
 
@@ -711,11 +779,11 @@ public sealed partial class MainWindow
             if (budgetText.Length == 0) budget = Math.Max(0, planLeft - planNeed);
             else if (!double.TryParse(budgetText, NumberStyles.Float, CultureInfo.InvariantCulture, out budget) || budget <= 0)
             { FocusSay("CA bütçesi pozitif bir sayı olmalı."); return; }
-            var added = BuildRolePlan(selected, rc.Role, budget, Project(selected, plan.Steps, plan.Done));
+            var added = BuildRolePlan(selected, rc, budget, Project(selected, plan.Steps, plan.Done));
             if (added.Count == 0) { FocusSay("Bu bütçeyle eklenecek adım yok (bütçe yetersiz ya da rol özellikleri 20)."); return; }
             plan.Steps.AddRange(added);
             Changed();
-            FocusSay($"{rc.Role.Code} için {added.Count} adım eklendi (yaklaşık {budget:0.0} CA).");
+            FocusSay($"{RoleNameTr(rc.Role.Id)} için {added.Count} adım eklendi (en fazla {budget:0.0} CA).");
         });
         makeRolePlan.Classes.Add("accent");
 
