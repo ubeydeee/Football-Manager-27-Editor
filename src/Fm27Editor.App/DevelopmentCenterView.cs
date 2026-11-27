@@ -64,6 +64,25 @@ public sealed partial class MainWindow
 
     static IBrush DevStatusColor(string status) => status switch { "ÇALIŞIYOR" => DevGreen, "OTOMATİK" => DevAmber, _ => DevGrey };
 
+    /// <summary>
+    /// What each step still costs in CA, following the values as earlier steps raise them. The automatic cost uses the
+    /// player's current attributes, so it is an estimate.
+    /// </summary>
+    List<(int Points, double Cost)> EstimateSteps(PlayerRecord player, IReadOnlyList<FocusStep> steps, int from, Dictionary<string, int> values)
+    {
+        var result = new List<(int Points, double Cost)>();
+        for (int i = from; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            if (!values.TryGetValue(step.Key, out int value)) value = FocusValue(player, step.Key);
+            int goal = step.Target > 0 ? Math.Clamp(step.Target, 1, 20) : 20;
+            int points = step.Target > 0 ? Math.Max(0, goal - value) : value < 20 ? 1 : 0;
+            values[step.Key] = value + points;
+            result.Add((points, points * StepCost(player, step)));
+        }
+        return result;
+    }
+
     void ShowDevelopmentCenter(int? selectId)
     {
         if (devCenter is not null)
@@ -92,7 +111,7 @@ public sealed partial class MainWindow
         Control PersonRow(PlayerRecord p, FocusPlan? plan)
         {
             string status = p.Id is { } id ? DevStatus(id, plan, focusRunning.ContainsKey(id)) : "";
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 3) };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 3, 16, 3) };
             var left = new StackPanel { Spacing = 1 };
             left.Children.Add(DevText(p.DisplayName, 13.5, UiKit.TextPrimary, true));
             left.Children.Add(DevText($"{p.Age?.ToString() ?? "?"} yaş · {p.ClubName}", 11.5, UiKit.TextMuted));
@@ -177,7 +196,13 @@ public sealed partial class MainWindow
         var planBar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 8, Foreground = DevGreen };
         var planText = DevText("", 12.5, UiKit.TextSecondary);
         var steps = new ListBox { Height = 240, Background = UiKit.SurfaceAlt };
-        var speed = new TextBox { Watermark = "boş = değiştirme", Width = 120 };
+        var speed = new TextBox { Watermark = "boş = değiştirme", Width = 140 };
+        var budget = DevText("", 12.5, UiKit.TextSecondary, true);
+        var preview = DevText("", 12.5, UiKit.TextSecondary);
+        var templatePreview = DevText("", 12.5, UiKit.TextSecondary);
+        var planValues = new Dictionary<string, int>();
+        double planNeed = 0;
+        int planLeft = 0;
         ToolTip.SetTip(speed, "Bu oyuncunun gelişim hızı. 2 = iki kat, 1 = normal.");
 
         // Adım ekleme
@@ -317,6 +342,16 @@ public sealed partial class MainWindow
                             (plan.Note.Length > 0 ? $"\n{plan.Note}" : "");
             if (!speed.IsFocused) speed.Text = plan.Speed;
 
+            planValues = new Dictionary<string, int>();
+            var estimate = EstimateSteps(p, plan.Steps, plan.Done, planValues);
+            planNeed = Math.Max(0, estimate.Sum(e => e.Cost) - plan.Saved);
+            planLeft = Math.Max(0, left);
+            double free = planLeft - planNeed;
+            budget.Text = plan.Steps.Count == 0 ? $"PA'ya kalan {planLeft} CA. Plan boş." :
+                $"Planın kalan ihtiyacı ≈ {planNeed:0.0} CA  ·  PA'ya kalan {planLeft} CA  ·  " +
+                (free >= 0 ? $"boşta ≈ {free:0.0} CA" : $"{-free:0.0} CA fazla: sondaki adımlar tamamlanmayabilir");
+            budget.Foreground = free >= 0 ? DevGreen : UiKit.Brush("#EF4444");
+
             int index = steps.SelectedIndex;
             steps.ItemsSource = plan.Steps.Select((s, i) =>
             {
@@ -324,8 +359,15 @@ public sealed partial class MainWindow
                 var icon = DevText(i < plan.Done ? "✓" : i == plan.Done ? "►" : "•", 13, i < plan.Done ? DevGreen : i == plan.Done ? DevAmber : UiKit.TextMuted, true);
                 var text = DevText($"{i + 1}. {FocusName(s.Key)} {(s.Target > 0 ? $"→ {s.Target}" : "+1")}", 13,
                     i < plan.Done ? UiKit.TextMuted : UiKit.TextPrimary);
-                double cost = s.Ca > 0 ? s.Ca : StepCost(p, s);
-                var pill = DevText(s.Ca > 0 ? $"{s.Ca} CA" : $"oto ≈ {cost:0.0}", 11.5, UiKit.TextMuted);
+                string costText;
+                if (i < plan.Done) costText = "tamam";
+                else
+                {
+                    var (points, cost) = estimate[i - plan.Done];
+                    costText = points == 0 ? "zaten hedefte" :
+                        $"{(points > 1 ? $"{points} puan · " : "")}{(s.Ca > 0 ? "" : "oto ")}≈ {cost:0.0} CA";
+                }
+                var pill = DevText(costText, 11.5, UiKit.TextMuted);
                 Grid.SetColumn(text, 1);
                 Grid.SetColumn(pill, 2);
                 row.Children.Add(icon); row.Children.Add(text); row.Children.Add(pill);
@@ -335,6 +377,44 @@ public sealed partial class MainWindow
 
             FillChoices(p);
             FillAttributes(p);
+            UpdatePreview();
+        }
+
+        void UpdatePreview()
+        {
+            preview.Text = ""; templatePreview.Text = "";
+            if (selected is null) return;
+            if (ParseStepCa(ca.Text) is not { } cost) { preview.Text = "CA boş, oto ya da 1-50 arası bir sayı olmalı."; return; }
+            string Summary(List<(int Points, double Cost)> est, string what)
+            {
+                double added = est.Sum(e => e.Cost);
+                double total = planNeed + added, free = planLeft - total;
+                return $"{what}: {est.Sum(e => e.Points)} puan ≈ {added:0.0} CA  →  plan ≈ {total:0.0} / {planLeft} CA" +
+                       (free >= 0 ? $"  (boşta ≈ {free:0.0})" : $"  ({-free:0.0} CA fazla)");
+            }
+            if (stat.SelectedItem is FocusChoice chosen)
+            {
+                int goal = 0;
+                if (!string.IsNullOrWhiteSpace(target.Text) && (!int.TryParse(target.Text.Trim(), out goal) || goal < 1 || goal > 20))
+                    preview.Text = "Hedef 1 ile 20 arasında olmalı.";
+                else
+                {
+                    int times = int.TryParse(count.Text, out int t) && t >= 1 && t <= 20 ? t : 1;
+                    if (goal > 0) times = 1;
+                    var candidate = Enumerable.Range(0, times).Select(_ => new FocusStep { Key = chosen.Key, Ca = cost, Target = goal }).ToList();
+                    var est = EstimateSteps(selected, candidate, 0, new Dictionary<string, int>(planValues));
+                    preview.Text = Summary(est, "Bu ekleme");
+                    preview.Foreground = planLeft - planNeed - est.Sum(e => e.Cost) >= 0 ? UiKit.TextSecondary : UiKit.Brush("#EF4444");
+                }
+            }
+            if (template.SelectedIndex >= 0 && int.TryParse(rounds.Text, out int r) && r >= 1 && r <= 10)
+            {
+                var keys = FocusTemplates[template.SelectedIndex].Keys;
+                var candidate = Enumerable.Range(0, r).SelectMany(_ => keys).Select(k => new FocusStep { Key = k, Ca = cost }).ToList();
+                var est = EstimateSteps(selected, candidate, 0, new Dictionary<string, int>(planValues));
+                templatePreview.Text = Summary(est, "Bu şablon");
+                templatePreview.Foreground = planLeft - planNeed - est.Sum(e => e.Cost) >= 0 ? UiKit.TextSecondary : UiKit.Brush("#EF4444");
+            }
         }
 
         void Select(int? id)
@@ -363,6 +443,12 @@ public sealed partial class MainWindow
             RefreshSelected();
         };
         filter.SelectionChanged += (_, _) => FillPeople();
+        stat.SelectionChanged += (_, _) => UpdatePreview();
+        template.SelectionChanged += (_, _) => UpdatePreview();
+        ca.TextChanged += (_, _) => UpdatePreview();
+        target.TextChanged += (_, _) => UpdatePreview();
+        count.TextChanged += (_, _) => UpdatePreview();
+        rounds.TextChanged += (_, _) => UpdatePreview();
         search.TextChanged += (_, _) => FillPeople();
 
         void Changed() { SaveFocus(); RefreshSelected(); FillPeople(); }
@@ -477,14 +563,20 @@ public sealed partial class MainWindow
 
         var planBody = new StackPanel { Spacing = 8 };
         planBody.Children.Add(planHead);
-        planBody.Children.Add(FocusRow(start, stop, reset, FocusLabel("Hız"), speed));
+        planBody.Children.Add(budget);
+        planBody.Children.Add(FocusRow(start, stop, reset));
+        planBody.Children.Add(FocusRow(FocusLabel("Hız"), speed));
         planBody.Children.Add(steps);
-        planBody.Children.Add(FocusRow(FocusButton("▲", () => Move(-1)), FocusButton("▼", () => Move(1)), remove, clear, copy, paste));
+        planBody.Children.Add(FocusRow(FocusButton("Yukarı", () => Move(-1)), FocusButton("Aşağı", () => Move(1)), remove, clear));
+        planBody.Children.Add(FocusRow(copy, paste));
 
         var addBody = new StackPanel { Spacing = 8 };
         addBody.Children.Add(stat);
         addBody.Children.Add(FocusRow(FocusLabel("CA"), ca, FocusLabel("Hedef"), target, FocusLabel("Adet"), count, add));
-        addBody.Children.Add(FocusRow(FocusLabel("Şablon"), template, FocusLabel("Tur"), rounds, addTemplate));
+        addBody.Children.Add(preview);
+        addBody.Children.Add(FocusRow(FocusLabel("Şablon"), template));
+        addBody.Children.Add(FocusRow(FocusLabel("Tur"), rounds, addTemplate));
+        addBody.Children.Add(templatePreview);
 
         var attributesBody = new StackPanel { Spacing = 6 };
         attributesBody.Children.Add(DevText("Sayı: şu anki değer. Sağdaki küçük rakam: +1 puanın bu oyuncuya maliyeti (CA). Turuncu olanlar mevkisi için en önemliler.", 12, UiKit.TextMuted));
