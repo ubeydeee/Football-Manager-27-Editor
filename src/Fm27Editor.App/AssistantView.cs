@@ -652,7 +652,71 @@ public sealed partial class MainWindow
             Set("Pas Karşılama", "Koşu Yoluna Pas Yap", "forvetin derine koşan bir rolde");
         if (strikers.Any(x => x.Role is "FalseNine" or "DeepLyingForward") && Get("Pas Anlayışı") is "Dikine Uzun Pas" or "İleri Şişir")
             Set("Pas Anlayışı", "Standart", "forvetin geriye gelip oyuna katılan bir rolde, uzun top ona uymaz");
+        // Bekler
+        List<(PlayerRecord Player, PlayerPosition Position, string? Role)> At(Squad sq, Dictionary<int, PhaseRole>? roles, Func<PlayerPosition, bool> f) =>
+            sq.Eleven.Where(x => f(x.Position)).Select(x => (x.Player, x.Position, RoleOf(x.Player, roles))).ToList();
+        var backs = At(mine, myRoles, p => IsFullBack(p));
+        bool LeftSide(PlayerPosition p) => p is DL or WBL;
+        var attackingBacks = backs.Where(x => x.Role is "WingBack" or "AdvancedWingBack" or "PlaymakingWingBack").ToList();
+        var invertedBacks = backs.Where(x => x.Role is "InsideFullBack" or "InsideWingBack").ToList();
+        if (attackingBacks.Count > 0 && invertedBacks.Count == 0)
+        {
+            bool left = attackingBacks.Any(x => LeftSide(x.Position)), right = attackingBacks.Any(x => !LeftSide(x.Position));
+            string side = left && right ? "Her İki Kanat" : left ? "Sol" : "Sağ";
+            if (Get("Destek Koşuları") is "Dengeli" or "Her İki Kanat" || side == "Her İki Kanat")
+                Set("Destek Koşuları", side, "beklerin hücuma çıkan rollerde (Kanat Bek / Ofansif Bek)");
+            if (outside > 0 && Get("Hücum Genişliği") is "Standart" or "Geniş Alan")
+                Set("Hücum Genişliği", "Çok Geniş Alan", "hem kanatlar hem bekler çizgide oynuyor");
+        }
+        if (invertedBacks.Count > 0)
+        {
+            if (Get("Destek Koşuları") is "Her İki Kanat")
+                Set("Destek Koşuları", invertedBacks.Count >= 2 ? "Dengeli" : invertedBacks.Any(x => LeftSide(x.Position)) ? "Sağ" : "Sol",
+                    "beklerinden biri içeri kayan rolde (Stoperleşen Bek / İç Koridorda Oynayan Kanat Bek)");
+            if (inside > 0 && Get("Hücum Genişliği") is "Dar Alan" or "Çok Dar Alan" or "Standart")
+                Set("Hücum Genişliği", "Geniş Alan", "hem kanatlar hem bekler içe kayıyor; kenarda kimse kalmamasın diye geniş oyna ya da bir kanadı çizgi rolüne al");
+        }
+
+        // Orta saha
+        var mids = At(mine, myRoles, p => LineOf(p) == Line.Midfield || p == AMC);
+        int playmakers = mids.Count(x => x.Role is "DeepLyingPlaymaker" or "MidfieldPlaymaker" or "AdvancedPlaymaker" or "BoxToBoxPlaymaker" or "HalfBack");
+        int runners = mids.Count(x => x.Role is "BoxToBoxMidfielder" or "ChannelMidfielder" or "AttackingMidfielder" or "SecondStriker" or "FreeRole");
+        if (playmakers > 0)
+        {
+            if (Get("Oyun Kurulumu Stratejisi") is "Dengeli") Set("Oyun Kurulumu Stratejisi", "Presi Paslaşarak Kır", "orta sahada oyun kurucu rol var");
+            if (Get("Pas Anlayışı") is "İleri Şişir") Set("Pas Anlayışı", "Dikine Uzun Pas", "oyun kurucunu oyun dışı bırakma");
+        }
+        if (mids.Any(x => x.Role == "HalfBack") && Get("Kalecinin Topu Oyuna Sokması") is "Dengeli")
+            Set("Kalecinin Topu Oyuna Sokması", "Stoperler", "Gizli Libero stoperlerin arasına düşüp üçlü kurar");
+        if (runners >= 2 && Get("Sabır") is "Rakip Ceza Alanına Paslaşarak Gir")
+            Set("Sabır", "Standart", "orta sahan ceza sahasına koşan rollerde; aşırı paslaşma koşuları boşa çıkarır");
+        if (playmakers == 0 && runners >= 2 && Get("Hücum Geçişi") is "Standart")
+            Set("Hücum Geçişi", "Kontratak", "oyun kurucu yok, koşan orta sahalar geçişte etkili");
+
+        // Stoper ve kaleci
+        var cbs = At(mine, myRoles, p => p == DC);
+        var gk = At(mine, myRoles, p => p == GK).FirstOrDefault();
+        bool ballPlayers = cbs.Any(x => x.Role is "BallPlayingCentreBack" or "AdvancedCentreBack") || gk.Role == "BallPlayingGoalkeeper";
+        bool noNonsense = cbs.Count > 0 && cbs.All(x => x.Role is "NoNonsenseCentreBack") || gk.Role == "NoNonsenseGoalkeeper";
+        if (ballPlayers)
+        {
+            if (Get("Oyun Kurulumu Stratejisi") is "Dengeli") Set("Oyun Kurulumu Stratejisi", "Presi Paslaşarak Kır", "stoper ya da kaleci topla oynayan rolde");
+            if (Get("Kalecinin Topu Oyuna Sokması") is "Dengeli") Set("Kalecinin Topu Oyuna Sokması", "Stoperler", "Ayağı İyi Stoper / Kaleci geriden kursun");
+        }
+        else if (noNonsense)
+        {
+            if (Get("Oyun Kurulumu Stratejisi") is "Presi Paslaşarak Kır") Set("Oyun Kurulumu Stratejisi", "Presi Uzun Topla Kır", "stoper/kaleci risksiz rollerde, geriden kısa oyun riskli");
+            if (Get("Kalecinin Topu Oyuna Sokması") is "Stoperler") Set("Kalecinin Topu Oyuna Sokması", "Dengeli", "stoperler risksiz rollerde");
+        }
+
         if (theirs is null || theirRoles is null) return;
+        var theirMids = At(theirs, theirRoles, p => LineOf(p) == Line.Midfield || p == AMC);
+        var theirPlaymaker = theirMids.FirstOrDefault(x => x.Role is "DeepLyingPlaymaker" or "MidfieldPlaymaker" or "AdvancedPlaymaker" or "BoxToBoxPlaymaker" or "HalfBack");
+        if (theirPlaymaker.Player is not null && Get("Pres Odağı") is "Dengeli")
+            Set("Pres Odağı", "Rakibi Kanatlardan Oynamaya Zorla", $"rakibin oyun kurucusu {theirPlaymaker.Player.DisplayName} merkezde; oyunu kanada it");
+        var theirBacks = At(theirs, theirRoles, p => IsFullBack(p));
+        if (theirBacks.Count(x => x.Role is "WingBack" or "AdvancedWingBack" or "PlaymakingWingBack") >= 2 && Get("Hücum Geçişi") is "Standart" or "Dağılımı Koru")
+            Set("Hücum Geçişi", "Kontratak", "rakip bekler hücuma çıkan rollerde, arkalarında boşluk kalır");
         var theirWide = theirs.Eleven.Where(x => IsWideAttack(x.Position)).Select(x => RoleOf(x.Player, theirRoles)).Where(x => x is not null).ToList();
         int thInside = theirWide.Count(x => InsideWideRoles.Contains(x!)), thOutside = theirWide.Count(x => TrueWideRoles.Contains(x!));
         if (thInside > thOutside && Get("Pres Odağı") is "Dengeli")
