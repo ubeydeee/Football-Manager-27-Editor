@@ -235,36 +235,65 @@ public sealed partial class MainWindow
         return (weak, strong);
     }
 
+    /// <summary>
+    /// The four opposition instructions of FM27 (Sıkı Markaj, Pres Şiddeti, Topa Hamle, Ayağı Kullanmaya Zorla) for every
+    /// opponent player, with the reason, then extra notes. Only settings that differ from the default are listed.
+    /// </summary>
     List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> PlayerTips(Squad squad)
     {
         var result = new List<(PlayerRecord, PlayerPosition, List<string>)>();
         foreach (var (p, position) in squad.Eleven.OrderByDescending(x => x.Player.CurrentAbility))
         {
-            if (position == GK) continue;
             var tips = new List<string>();
-            int left = p.Attribute(PlayerAttribute.LeftFoot), right = p.Attribute(PlayerAttribute.RightFoot);
-            if (Math.Min(left, right) <= 8 && Math.Abs(left - right) >= 5)
-                tips.Add($"Zayıf ayağına yönlendir: {(left < right ? "sol" : "sağ")} ayağı zayıf ({Math.Min(left, right)}).");
-            if (p.Attribute(PlayerAttribute.Dribbling) >= 15 || HasMove(p, 46) || HasMove(p, 51))
-                tips.Add($"Yakın markaj, kayarak müdahaleye girme: çalımı güçlü (Dripling {p.Attribute(PlayerAttribute.Dribbling)}).");
-            if (p.Attribute(PlayerAttribute.Passing) >= 15 && p.Attribute(PlayerAttribute.Vision) >= 15)
-                tips.Add($"Sıkı baskı: oyun kurucu (Pas {p.Attribute(PlayerAttribute.Passing)}, Vizyon {p.Attribute(PlayerAttribute.Vision)}); top almasına izin verme.");
-            if (p.Attribute(PlayerAttribute.LongShots) >= 15 || HasMove(p, 8))
-                tips.Add($"Ceza sahası dışında boş bırakma: uzaktan şut çeker (Uzaktan Şut {p.Attribute(PlayerAttribute.LongShots)}).");
-            if (LineOf(position) == Line.Attack && p.Attribute(PlayerAttribute.Finishing) >= 15)
-                tips.Add($"Ceza sahasında yakın markaj: bitiriciliği yüksek (Bitiricilik {p.Attribute(PlayerAttribute.Finishing)}).");
-            if (p.Attribute(PlayerAttribute.Heading) >= 15 || p.Attribute(PlayerAttribute.JumpingReach) >= 16)
-                tips.Add($"Duran toplarda adam adama markaj (Kafa {p.Attribute(PlayerAttribute.Heading)}, Erişim {p.Attribute(PlayerAttribute.JumpingReach)}).");
-            if (p.Attribute(PlayerAttribute.Pace) >= 16 || p.Attribute(PlayerAttribute.Acceleration) >= 16)
-                tips.Add($"Arkasında alan bırakma: çok hızlı (Hız {p.Attribute(PlayerAttribute.Pace)}, Hızlanma {p.Attribute(PlayerAttribute.Acceleration)}).");
-            if (HasMove(p, 39) || HasMove(p, 57) || HasMove(p, 58)) tips.Add("İçe kat eder: içeriyi kapat, dışarı (çizgiye) yönlendir.");
-            if (HasMove(p, 13) || HasMove(p, 4)) tips.Add("Ofsayt çizgisini zorlar / kanallara koşar: savunma çizgisini iyi koru.");
-            if (p.Attribute(PlayerAttribute.Composure) <= 9 && LineOf(position) != Line.Attack)
-                tips.Add($"Baskı yap: topla soğukkanlı değil (Soğukkanlılık {p.Attribute(PlayerAttribute.Composure)}).");
-            if (p.PersonalityValue(PersonalityAttribute.Temperament) <= 7 || p.Attribute(PlayerAttribute.Aggression) >= 17)
-                tips.Add("Kışkırt: mizacı düşük ya da çok agresif, kart görebilir.");
+            int Val(PlayerAttribute a) => p.Attribute(a);
+            var line = LineOf(position);
+            bool keeper = position == GK;
+            bool playmaker = Val(PlayerAttribute.Passing) >= 15 && Val(PlayerAttribute.Vision) >= 15;
+            bool dribbler = Val(PlayerAttribute.Dribbling) >= 15 || HasMove(p, 46) || HasMove(p, 51);
+
+            if (!keeper)
+            {
+                if ((line == Line.Attack || position == AMC) &&
+                    (Val(PlayerAttribute.Finishing) >= 15 || Val(PlayerAttribute.OffTheBall) >= 15 || Val(PlayerAttribute.Dribbling) >= 15))
+                    tips.Add($"Sıkı Markaj: Her Zaman · tehlikeli hücumcu (Bitiricilik {Val(PlayerAttribute.Finishing)}, Topsuz Alan {Val(PlayerAttribute.OffTheBall)}, Dripling {Val(PlayerAttribute.Dribbling)}).");
+                else if (playmaker)
+                    tips.Add($"Sıkı Markaj: Her Zaman · oyun kurucu (Pas {Val(PlayerAttribute.Passing)}, Vizyon {Val(PlayerAttribute.Vision)}), top almasına izin verme.");
+            }
+
+            if (keeper)
+            {
+                if (Val(PlayerAttribute.Kicking) <= 11 || Val(PlayerAttribute.Passing) <= 11)
+                    tips.Add($"Pres Şiddeti: Her Zaman · ayakla zayıf (Ayakla Oyun {Val(PlayerAttribute.Kicking)}, Pas {Val(PlayerAttribute.Passing)}).");
+            }
+            else if (Val(PlayerAttribute.Composure) <= 11 || Val(PlayerAttribute.FirstTouch) <= 11)
+                tips.Add($"Pres Şiddeti: Her Zaman · baskı altında top kaybeder (Soğukkanlılık {Val(PlayerAttribute.Composure)}, İlk Kontrol {Val(PlayerAttribute.FirstTouch)}).");
+            else if (playmaker && line != Line.Attack)
+                tips.Add("Pres Şiddeti: Her Zaman · oyunu kurmasına fırsat verme.");
+            else if (Val(PlayerAttribute.Dribbling) >= 16 && Val(PlayerAttribute.Agility) >= 15)
+                tips.Add($"Pres Şiddeti: Hiçbir Zaman · baskıyı çalımla geçer (Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}); yerinde bekle.");
+
+            if (!keeper)
+            {
+                if (dribbler || Val(PlayerAttribute.Agility) >= 16 || Val(PlayerAttribute.Flair) >= 16)
+                    tips.Add($"Topa Hamle: Hafif · çalımcı ve çevik (Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}); sert girersen geçer ya da faul olur.");
+                else if (Val(PlayerAttribute.Bravery) <= 11 || Val(PlayerAttribute.Balance) <= 11 || Val(PlayerAttribute.Strength) <= 9)
+                    tips.Add($"Topa Hamle: Sert · ikili mücadelede zayıf (Cesaret {Val(PlayerAttribute.Bravery)}, Denge {Val(PlayerAttribute.Balance)}, Güç {Val(PlayerAttribute.Strength)}).");
+
+                int left = Val(PlayerAttribute.LeftFoot), right = Val(PlayerAttribute.RightFoot);
+                if (Math.Min(left, right) <= 10 && Math.Abs(left - right) >= 4)
+                    tips.Add($"Ayağı Kullanmaya Zorla: Zayıf Ayak ({(left < right ? "sol" : "sağ")} ayağı {Math.Min(left, right)}).");
+            }
+
+            var extra = new List<string>();
+            if (!keeper && (Val(PlayerAttribute.LongShots) >= 15 || HasMove(p, 8))) extra.Add($"uzaktan şut çeker (Uzaktan Şut {Val(PlayerAttribute.LongShots)}), ceza sahası dışında boş bırakma");
+            if (!keeper && (Val(PlayerAttribute.Heading) >= 15 || Val(PlayerAttribute.JumpingReach) >= 16)) extra.Add("duran toplarda adam adama tut");
+            if (!keeper && (Val(PlayerAttribute.Pace) >= 16 || Val(PlayerAttribute.Acceleration) >= 16)) extra.Add($"çok hızlı (Hız {Val(PlayerAttribute.Pace)}), arkasında alan bırakma");
+            if (HasMove(p, 39) || HasMove(p, 57) || HasMove(p, 58)) extra.Add("içe kat eder, içeriyi kapat");
+            if (HasMove(p, 13) || HasMove(p, 4)) extra.Add("ofsayt çizgisini zorlar");
+            if (p.PersonalityValue(PersonalityAttribute.Temperament) <= 7 || Val(PlayerAttribute.Aggression) >= 17) extra.Add("mizacı düşük ya da çok agresif, kart görebilir");
+            if (extra.Count > 0) tips.Add("Not: " + string.Join("; ", extra) + ".");
+
             if (tips.Count > 0) result.Add((p, position, tips));
-            if (result.Count >= 7) break;
         }
         return result;
     }
@@ -580,7 +609,7 @@ public sealed partial class MainWindow
                 foreach (var t in list) { inner.Children.Add(DevText("• " + t, 13, UiKit.TextSecondary)); reportText.AppendLine("  - " + t); }
                 tipPanel.Children.Add(inner);
             }
-            report.Children.Add(DevCard("Rakip oyunculara talimatlar (Rakip Talimatları ekranında uygula)", tips.Count == 0 ? DevText("Özel talimat gerektiren oyuncu yok.", 13) : tipPanel));
+            report.Children.Add(DevCard("Rakip oyuncu talimatları (Taktikler → Rakip ekranında uygula; yazılmayanlar varsayılan kalsın)", tips.Count == 0 ? DevText("Özel talimat gerektiren oyuncu yok.", 13) : tipPanel));
             AddCard("Karşılaştırma (biz – rakip)", CompareSquads(my, their), UiKit.TextSecondary, "-");
             if (myWeak.Count > 0) AddCard("Kendi takımının zaafları (rakip bunları kullanabilir)", myWeak, UiKit.TextMuted, "-");
             if (!string.IsNullOrWhiteSpace(note.Text)) AddCard("Notların", [note.Text!], UiKit.TextSecondary, "-");
