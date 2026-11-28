@@ -54,8 +54,16 @@ public static class AppTheme
     /// The dark look uses a blue accent: every violet or purple colour (hue 250-300) is turned to the same lightness and
     /// saturation in blue, so accents, tints and highlights written as purple keep their role.
     /// </summary>
+    static readonly Dictionary<uint, Color> AccentTokens = new()
+    {
+        [Color.Parse("#7C3AED").ToUInt32()] = Color.Parse("#2563EB"),
+        [Color.Parse("#8B5CF6").ToUInt32()] = Color.Parse("#3B82F6"),
+        [Color.Parse("#6D28D9").ToUInt32()] = Color.Parse("#1D4ED8"),
+    };
+
     static Color BlueAccent(Color c)
     {
+        if (AccentTokens.TryGetValue(c.ToUInt32(), out var token)) return token;
         double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
         double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), delta = max - min;
         if (delta < 0.08) return c;

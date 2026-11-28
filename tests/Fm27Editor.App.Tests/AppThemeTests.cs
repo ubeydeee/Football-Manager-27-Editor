@@ -83,8 +83,17 @@ public sealed class AppThemeTests : IDisposable
     }
 
     [Fact]
-    public void DarkColoursAreNeverChanged() =>
-        Assert.Equal(Color.Parse("#7C3AED"), AppTheme.Resolve(Color.Parse("#7C3AED"), ThemeMode.Dark));
+    public void DarkNeutralColoursAreNeverChanged()
+    {
+        Assert.Equal(Color.Parse("#131620"), AppTheme.Resolve(Color.Parse("#131620"), ThemeMode.Dark));
+        Assert.Equal(Color.Parse("#22C55E"), AppTheme.Resolve(Color.Parse("#22C55E"), ThemeMode.Dark));
+        Assert.Equal(Color.Parse("#F8FAFC"), AppTheme.Resolve(Color.Parse("#F8FAFC"), ThemeMode.Dark));
+    }
+
+    // The dark look uses the same blue accent as the light one (#2563EB, the light palette's value for the accent token).
+    [Fact]
+    public void DarkAccentIsBlue() =>
+        Assert.Equal(Color.Parse("#2563EB"), AppTheme.Resolve(Color.Parse("#7C3AED"), ThemeMode.Dark));
 
     [Fact]
     public void ABrushAlreadyOnScreenChangesColourWhenTheThemeChanges()
