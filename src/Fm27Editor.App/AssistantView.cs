@@ -379,6 +379,137 @@ public sealed partial class MainWindow
         return advice;
     }
 
+    sealed record Instruction(string Section, string Name, string Value, string Reason);
+
+    /// <summary>
+    /// FM27 team instructions (Takım Talimatları) with the values the game shows, chosen from the two elevens.
+    /// Settings with no clear reason stay at the game's middle value.
+    /// </summary>
+    static List<Instruction> TeamInstructions(Squad mine, Squad theirs)
+    {
+        var list = new List<Instruction>();
+        const string Mentality = "Zihniyet", InPos = "Topa Sahipken", OutPos = "Top Rakipteyken";
+        List<(PlayerRecord Player, PlayerPosition Position)> Of(Squad s, Func<PlayerPosition, bool> f) => s.Eleven.Where(x => f(x.Position)).ToList();
+        var myDef = Of(mine, p => LineOf(p) == Line.Defence); var myMid = Of(mine, p => LineOf(p) == Line.Midfield);
+        var myAtt = Of(mine, p => LineOf(p) == Line.Attack); var myCb = Of(mine, p => p == DC);
+        var myWide = Of(mine, p => p is AML or AMR or ML or MR or WBL or WBR or DL or DR);
+        var myGk = Of(mine, p => p == GK);
+        var thDef = Of(theirs, p => LineOf(p) == Line.Defence); var thMid = Of(theirs, p => LineOf(p) == Line.Midfield);
+        var thAtt = Of(theirs, p => LineOf(p) == Line.Attack); var thCb = Of(theirs, p => p == DC);
+        var thGk = Of(theirs, p => p == GK);
+        var thLeft = Of(theirs, p => p is DL or WBL); var thRight = Of(theirs, p => p is DR or WBR);
+        var thWide = Of(theirs, p => p is AML or AMR or ML or MR or WBL or WBR or DL or DR);
+        double A(List<(PlayerRecord Player, PlayerPosition Position)> l, params PlayerAttribute[] a) => l.Count == 0 ? 10 : Avg(l, a);
+        var P = PlayerAttribute.Pace; var Ac = PlayerAttribute.Acceleration;
+
+        double ca = mine.Eleven.Count > 0 && theirs.Eleven.Count > 0
+            ? mine.Eleven.Average(x => (double)x.Player.CurrentAbility) - theirs.Eleven.Average(x => (double)x.Player.CurrentAbility) : 0;
+        double myAttSpeed = A(myAtt, P, Ac), thDefSpeed = A(thDef, P, Ac), thAttSpeed = A(thAtt, P, Ac), myDefSpeed = A(myDef, P, Ac);
+        double myAttAir = A(myAtt, PlayerAttribute.Heading, PlayerAttribute.JumpingReach), thCbAir = A(thCb.Count > 0 ? thCb : thDef, PlayerAttribute.Heading, PlayerAttribute.JumpingReach);
+        double thAttAir = A(thAtt, PlayerAttribute.Heading, PlayerAttribute.JumpingReach), myCbAir = A(myCb.Count > 0 ? myCb : myDef, PlayerAttribute.Heading, PlayerAttribute.JumpingReach);
+        double myEngine = A(myMid.Concat(myAtt).ToList(), PlayerAttribute.Stamina, PlayerAttribute.WorkRate), thEngine = A(thMid, PlayerAttribute.Stamina, PlayerAttribute.WorkRate);
+        double myMidPass = A(myMid, PlayerAttribute.Passing, PlayerAttribute.FirstTouch, PlayerAttribute.Composure);
+        double thBuild = A(thDef.Concat(thMid).ToList(), PlayerAttribute.Passing, PlayerAttribute.Composure, PlayerAttribute.FirstTouch);
+        double thMidPass = A(thMid, PlayerAttribute.Passing, PlayerAttribute.Vision);
+        double thWidePass = A(thWide, PlayerAttribute.Passing, PlayerAttribute.Crossing);
+        double myCreative = A(myMid.Concat(myAtt).ToList(), PlayerAttribute.Flair, PlayerAttribute.Vision);
+        double myLong = A(myMid.Concat(myAtt).ToList(), PlayerAttribute.LongShots);
+        double myCross = A(myWide, PlayerAttribute.Crossing);
+        double myDribble = A(myAtt, PlayerAttribute.Dribbling), thDefTackle = A(thDef, PlayerAttribute.Tackling, PlayerAttribute.Marking);
+        double thMark = A(thCb.Count > 0 ? thCb : thDef, PlayerAttribute.Marking, PlayerAttribute.Positioning, PlayerAttribute.Concentration);
+        double myBuild = A(myCb.Concat(myGk).ToList(), PlayerAttribute.Passing, PlayerAttribute.Composure);
+        double thPress = A(thAtt, PlayerAttribute.WorkRate, PlayerAttribute.Stamina);
+        double thAttDribble = A(thAtt, PlayerAttribute.Dribbling, PlayerAttribute.Agility);
+        double thLeftDef = A(thLeft, PlayerAttribute.Marking, PlayerAttribute.Positioning, PlayerAttribute.Tackling, Ac);
+        double thRightDef = A(thRight, PlayerAttribute.Marking, PlayerAttribute.Positioning, PlayerAttribute.Tackling, Ac);
+        double thCentreDef = A(thMid, PlayerAttribute.Tackling, PlayerAttribute.Anticipation, PlayerAttribute.Positioning);
+        double thCross = A(thWide, PlayerAttribute.Crossing);
+        double thGkHands = thGk.Count == 0 ? 12 : One(thGk[0].Player, PlayerAttribute.Handling, PlayerAttribute.Reflexes);
+        double thGkAir = thGk.Count == 0 ? 12 : One(thGk[0].Player, PlayerAttribute.AerialReach, PlayerAttribute.CommandOfArea);
+        double ourSetPiece = mine.Eleven.Where(x => x.Position != GK).Select(x => AerialThreat(x.Player)).OrderByDescending(x => x).Take(4).DefaultIfEmpty(0).Average();
+        double theirSetPiece = theirs.Eleven.Where(x => x.Position != GK).Select(x => AerialThreat(x.Player)).OrderByDescending(x => x).Take(4).DefaultIfEmpty(0).Average();
+        void Add(string section, string name, string value, string reason) => list.Add(new Instruction(section, name, value, reason));
+        string F(double v) => v.ToString("0.0");
+
+        // Zihniyet
+        Add(Mentality, "Zihniyet", ca >= 10 ? "Hücum Ağırlıklı" : ca >= 4 ? "Pozitif" : ca <= -10 ? "Defansif" : ca <= -4 ? "Temkinli" : "Dengeli",
+            $"ilk 11'lerin CA farkı {(ca >= 0 ? "+" : "")}{ca:0}");
+
+        // Topa sahipken
+        double runGap = myAttSpeed - thDefSpeed;
+        Add(InPos, "Pas Anlayışı", runGap >= 2 ? "Dikine Uzun Pas" : myMidPass >= 14 && thEngine <= 12.5 ? "Kısa Pas" : ca <= -8 ? "Dikine Uzun Pas" : "Standart",
+            runGap >= 2 ? $"forvetlerin rakip savunmadan {F(runGap)} hızlı" : myMidPass >= 14 && thEngine <= 12.5 ? $"orta sahan topu iyi kullanıyor ({F(myMidPass)}), rakip orta saha yorulur" : ca <= -8 ? "güçlü rakibe karşı hızlı ve direkt" : "belirgin bir üstünlük yok");
+        Add(InPos, "Tempo", myEngine - thEngine >= 2 ? "Daha Yüksek" : ca <= -8 ? "Düşük" : "Standart",
+            myEngine - thEngine >= 2 ? $"takımın daha dayanıklı ({F(myEngine)} - {F(thEngine)})" : ca <= -8 ? "topu tutup ritmi düşür" : "dayanıklılık yakın");
+        bool flankWeak = Math.Min(thLeftDef, thRightDef) <= 11.5 || (thCbAir <= 12 && myCross >= 13);
+        Add(InPos, "Hücum Genişliği", flankWeak && myWide.Count >= 2 ? "Geniş Alan" : thCentreDef + 1 < Math.Min(thLeftDef, thRightDef) ? "Dar Alan" : "Standart",
+            flankWeak ? "rakibin kanat savunması ya da hava topu zayıf" : thCentreDef + 1 < Math.Min(thLeftDef, thRightDef) ? $"rakibin merkezi daha zayıf ({F(thCentreDef)})" : "kanat ve merkez dengeli");
+        Add(InPos, "Hücum Geçişi", ca <= -4 || (myAttSpeed >= 14 && thDefSpeed <= 12.5) ? "Kontratak" : ca >= 8 ? "Dağılımı Koru" : "Standart",
+            ca <= -4 ? "rakip daha güçlü, top kazanınca hızla çık" : myAttSpeed >= 14 && thDefSpeed <= 12.5 ? "hızlı forvetler, yavaş savunma" : ca >= 8 ? "üstünsün, topu kaybetmeden yerleş" : "denk güçler");
+        Add(InPos, "Maç İçindeki Serbestlik", myCreative >= 14 ? "Daha Yaratıcı" : myCreative <= 10.5 ? "Daha Disiplinli" : "Dengeli",
+            $"hücum ve orta sahanın Özel Yetenek/Vizyon ort. {F(myCreative)}");
+        Add(InPos, "Sabır", thCbAir <= 12 && myCross >= 12.5 ? "Fazla Bekletmeden Orta Aç" : thMark >= 15 ? "Rakip Ceza Alanına Paslaşarak Gir" : "Standart",
+            thCbAir <= 12 && myCross >= 12.5 ? $"rakip stoperler havada zayıf ({F(thCbAir)})" : thMark >= 15 ? $"rakip savunma iyi organize ({F(thMark)}), sabırla aç" : "-");
+        Add(InPos, "Uzaktan Şutlar", myLong >= 14 || thGkHands <= 11.5 ? "Cesaretlendir" : myLong <= 10 ? "Vazgeçir" : "Dengeli",
+            myLong >= 14 ? $"uzaktan şut ort. {F(myLong)}" : thGkHands <= 11.5 ? $"rakip kaleci topu tutmakta zayıf ({F(thGkHands)})" : myLong <= 10 ? $"uzaktan şut ort. düşük ({F(myLong)})" : "-");
+        Add(InPos, "Orta Açış Şekli", myAttAir - thCbAir >= 2 || thGkAir <= 11.5 ? "Havadan Orta Yap" : thCbAir >= 15 ? "Yerden Orta Yap" : "Dengeli",
+            myAttAir - thCbAir >= 2 ? $"forvetlerin havada {F(myAttAir - thCbAir)} üstün" : thGkAir <= 11.5 ? "rakip kaleci havada zayıf" : thCbAir >= 15 ? $"rakip stoperler havada güçlü ({F(thCbAir)})" : "-");
+        Add(InPos, "Dripling", myDribble >= 15 && thDefTackle <= 13 ? "Teşvik et" : myDribble <= 10.5 ? "Vazgeçir" : "Dengeli",
+            $"hücumcuların Dripling ort. {F(myDribble)}, rakip savunmanın Top Kapma/Markaj ort. {F(thDefTackle)}");
+        string side = thLeft.Count == 0 || thRight.Count == 0 ? "Dengeli"
+            : Math.Abs(thLeftDef - thRightDef) < 1 ? (Math.Max(thLeftDef, thRightDef) <= 12 ? "Her İki Kanat" : "Dengeli")
+            : thLeftDef < thRightDef ? "Sağ" : "Sol";
+        string sideReason = side switch
+        {
+            "Sağ" => $"rakibin sol beki daha zayıf ({F(thLeftDef)} - {F(thRightDef)}); onun karşısı bizim sağımız",
+            "Sol" => $"rakibin sağ beki daha zayıf ({F(thRightDef)} - {F(thLeftDef)}); onun karşısı bizim solumuz",
+            "Her İki Kanat" => "rakibin iki beki de zayıf",
+            _ => "bekler arasında belirgin fark yok",
+        };
+        Add(InPos, "Oynanacak Bölge", side == "Dengeli" && thCentreDef + 1 < Math.Min(thLeftDef, thRightDef) ? "Orta" : side,
+            side == "Dengeli" && thCentreDef + 1 < Math.Min(thLeftDef, thRightDef) ? $"rakibin merkezi daha zayıf ({F(thCentreDef)})" : sideReason);
+        Add(InPos, "Destek Koşuları", side, sideReason);
+        Add(InPos, "Pas Karşılama", myAttSpeed >= 14 && thDefSpeed <= 12.5 ? "Koşu Yoluna Pas Yap" : thDefSpeed >= 15 ? "Ayağa Pas Ver" : "Dengeli",
+            myAttSpeed >= 14 && thDefSpeed <= 12.5 ? "hızlı forvet, yavaş savunma" : thDefSpeed >= 15 ? "rakip savunma hızlı, boşluğa atılan toplar kesilir" : "-");
+        Add(InPos, "Oyun Kurulumu Stratejisi", thPress >= 14 && myBuild >= 13 ? "Presi Paslaşarak Kır" : thPress >= 14 || myBuild <= 10.5 ? "Presi Uzun Topla Kır" : "Dengeli",
+            thPress >= 14 ? $"rakip forvetler çok pres yapar ({F(thPress)}), stoper ve kalecinin pas ort. {F(myBuild)}" : myBuild <= 10.5 ? $"stoper ve kaleci topla zayıf ({F(myBuild)})" : "-");
+        var myStriker = mine.Eleven.Where(x => x.Position == ST).Select(x => x.Player).OrderByDescending(Air).FirstOrDefault();
+        Add(InPos, "Kalecinin Topu Oyuna Sokması", myStriker is not null && Air(myStriker) >= 15 && thCbAir <= 13 ? "Pivot Santrafor"
+                : myBuild >= 13 && thPress < 14 ? "Stoperler" : A(myWide, P, Ac) >= 15 ? "Kanatlar" : "Dengeli",
+            myStriker is not null && Air(myStriker) >= 15 && thCbAir <= 13 ? $"{myStriker.DisplayName} havada üstün" : myBuild >= 13 && thPress < 14 ? "stoperler topla iyi, rakip az pres yapar" : A(myWide, P, Ac) >= 15 ? "kanatların çok hızlı" : "-");
+        Add(InPos, "Duran Top Kazanmaya Çalış", ourSetPiece - theirSetPiece >= 1 ? "Duran Top Kazan" : "Top Oyun İçinde Kalsın",
+            $"hava topu gücü (en iyi 4): biz {F(ourSetPiece)} - rakip {F(theirSetPiece)}");
+        var longThrow = mine.Eleven.Select(x => x.Player).Where(p => p.Attribute(PlayerAttribute.LongThrows) >= 15).OrderByDescending(p => p.Attribute(PlayerAttribute.LongThrows)).FirstOrDefault();
+        Add(InPos, "Aut Atışları", longThrow is not null && ourSetPiece >= theirSetPiece ? "Uzun" : "Karışık",
+            longThrow is not null ? $"{longThrow.DisplayName} uzun taç atar ({longThrow.Attribute(PlayerAttribute.LongThrows)})" : "uzun taç atan yok");
+        Add(InPos, "Zaman Geçirme", "Standart", "öne geçince Daha Sık, geride kalınca Daha Seyrek yap");
+
+        // Top rakipteyken
+        double defGap = thAttSpeed - myDefSpeed;
+        bool highPress = thBuild <= 11.5 && myEngine >= 12.5;
+        string pressLine = highPress ? "Önde Pres" : ca <= -8 && defGap >= 1 ? "Derinde Pres" : "Orta Bölgede Pres";
+        Add(OutPos, "Baskı Hattı", pressLine,
+            highPress ? $"rakip geriden topla zayıf ({F(thBuild)}), takımın yeterince koşar" : pressLine == "Derinde Pres" ? "güçlü ve hızlı rakibe karşı alan verme" : $"rakibin oyun kurma ort. {F(thBuild)}");
+        string line = defGap >= 4 ? "Çok Geride" : defGap >= 2.5 ? "Geride" : defGap <= -2 && pressLine != "Derinde Pres" ? "Önde" : "Standart";
+        Add(OutPos, "Savunma Hattı", line, $"rakip forvetlerin hızı {F(thAttSpeed)}, savunmanınki {F(myDefSpeed)}");
+        Add(OutPos, "Savunma Hattı Hareketliliği", line is "Önde" ? "Daha Sık Önde (ofsayt tuzağı)" : line is "Geride" or "Çok Geride" ? "Daha Sık Geriye (yaslan)" : "Dengeli",
+            line is "Önde" ? "savunman hızlı, çizgiyi önde tut" : line is "Geride" or "Çok Geride" ? "arkada boşluk bırakma" : "-");
+        Add(OutPos, "Pres Şiddeti", highPress ? "Yüksek Şiddetli" : myEngine <= 11 ? "Düşük Şiddetli" : thMidPass >= 15 && thAttDribble >= 15 ? "Standart" : "Standart",
+            highPress ? "rakip baskıda top kaybeder" : myEngine <= 11 ? $"takımın dayanıklılığı düşük ({F(myEngine)})" : "-");
+        Add(OutPos, "Savunma Geçişi", myEngine >= 13 && thBuild <= 12.5 ? "Karşı Pres" : defGap >= 2 || ca <= -6 ? "Kademeye Dön" : "Standart",
+            myEngine >= 13 && thBuild <= 12.5 ? "top kaybında hemen bas, rakip baskıda zorlanır" : defGap >= 2 ? "rakibin hızlı kontrasına karşı hemen yerleş" : ca <= -6 ? "güçlü rakibe karşı önce yerleş" : "-");
+        Add(OutPos, "Topa Müdahale Ederken", thAttDribble >= 15 ? "Ayakta Savun" : A(myDef, PlayerAttribute.Tackling) >= 15 && thAttDribble <= 12 ? "Topa Dal" : "Standart",
+            thAttDribble >= 15 ? $"rakip hücumcular çalımcı ({F(thAttDribble)})" : A(myDef, PlayerAttribute.Tackling) >= 15 && thAttDribble <= 12 ? "savunman top kapmada iyi, rakip çalımda zayıf" : "-");
+        double thBackPass = A(thCb.Concat(thGk).ToList(), PlayerAttribute.Passing, PlayerAttribute.Composure);
+        Add(OutPos, "Kaleci Top Dağıtımı - Kısa", thBackPass >= 13 ? "Evet" : "Hayır",
+            thBackPass >= 13 ? $"rakibin stoper ve kalecisi topla iyi ({F(thBackPass)}), kısa oyunu engelle" : $"rakibin stoper ve kalecisi topla zayıf ({F(thBackPass)}), kısadan oynasınlar ve bas");
+        Add(OutPos, "Pres Odağı", thWidePass + 1 < thMidPass ? "Rakibi Kanatlardan Oynamaya Zorla" : thMidPass + 1 < thWidePass ? "Rakibi Merkezden Oynamaya Zorla" : "Dengeli",
+            thWidePass + 1 < thMidPass ? $"rakibin merkezi topu daha iyi kullanıyor ({F(thMidPass)} - kanat {F(thWidePass)})" : thMidPass + 1 < thWidePass ? $"rakibin kanatları daha tehlikeli ({F(thWidePass)} - merkez {F(thMidPass)})" : "-");
+        Add(OutPos, "Rakibe Orta Fırsatı", thAttAir >= 14 || thCross >= 14 ? "Ortaları Engelle" : thAttAir <= 11.5 && myCbAir >= 14 ? "Rakibin Orta Yapmasına İzin Ver" : "Dengeli",
+            thAttAir >= 14 ? $"rakip forvetler havada güçlü ({F(thAttAir)})" : thCross >= 14 ? $"rakibin ortaları iyi ({F(thCross)})" : thAttAir <= 11.5 && myCbAir >= 14 ? "rakip havada zayıf, stoperlerin güçlü" : "-");
+        return list;
+    }
+
     static List<string> TacticAdvice(Squad mine, Squad theirs)
     {
         var advice = new List<string>();
@@ -691,11 +822,28 @@ public sealed partial class MainWindow
                 FocusSay($"İlk 11 {bestPlan.Formation.Name} dizilişine göre yeniden kuruldu. Değiştirdiysen tekrar Analiz et.");
             });
             tactic.Children.Add(applyFormation);
-            tactic.Children.Add(DevText("Takım talimatları (zihniyet, savunma çizgisi, pres, pas stili, tempo):", 13, UiKit.TextPrimary, true));
-            var general = TacticAdvice(my, their);
-            foreach (var g in general) tactic.Children.Add(DevText("• " + g, 13, UiKit.TextSecondary));
-            reportText.AppendLine("Takım talimatları:");
-            foreach (var g in general) reportText.AppendLine("- " + g);
+            var instructions = TeamInstructions(my, their);
+            foreach (var section in instructions.Select(x => x.Section).Distinct())
+            {
+                tactic.Children.Add(DevText($"Takım Talimatları · {section}", 14, DevPurple, true));
+                reportText.AppendLine($"Takım Talimatları · {section}:");
+                var table = new Grid { ColumnDefinitions = new ColumnDefinitions("230,250,*") };
+                int r = 0;
+                foreach (var ins in instructions.Where(x => x.Section == section))
+                {
+                    table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                    bool changed = ins.Value is not ("Standart" or "Dengeli");
+                    var n = DevText(ins.Name, 12.5, UiKit.TextMuted); n.Margin = new Thickness(0, 2, 8, 2);
+                    var v = DevText(ins.Value, 12.5, changed ? DevGreen : UiKit.TextSecondary, changed); v.Margin = new Thickness(0, 2, 8, 2);
+                    var why = DevText(ins.Reason, 12, UiKit.TextMuted); why.Margin = new Thickness(0, 2, 0, 2);
+                    Grid.SetRow(n, r); Grid.SetRow(v, r); Grid.SetRow(why, r);
+                    Grid.SetColumn(v, 1); Grid.SetColumn(why, 2);
+                    table.Children.Add(n); table.Children.Add(v); table.Children.Add(why);
+                    reportText.AppendLine($"- {ins.Name}: {ins.Value} ({ins.Reason})");
+                    r++;
+                }
+                tactic.Children.Add(table);
+            }
             report.Children.Add(DevCard("Önerilen taktik", tactic));
 
             // ---------- Kadro derinliği ----------
