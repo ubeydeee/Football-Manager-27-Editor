@@ -39,6 +39,8 @@ public sealed partial class MainWindow
         public string Note { get; set; } = "";
         // "yyyy-MM-dd|CA" once per game day while the plan runs; used for the finish estimate and the chart.
         public List<string> History { get; set; } = [];
+        public List<int> TraitsGiven { get; set; } = [];
+        public string LastTraitDate { get; set; } = "";
     }
 
     sealed class FocusCustomTemplate
@@ -67,6 +69,9 @@ public sealed partial class MainWindow
         public int AutoYouthMaxAge { get; set; } = 21;
         public int AutoYouthMinPa { get; set; } = 140;
         public string AutoYouthSpeed { get; set; } = "2";
+        public bool Traits { get; set; } = true;
+        public int TraitDays { get; set; } = 45;
+        public int TraitMax { get; set; } = 4;
     }
 
     sealed class FocusStore
@@ -437,6 +442,63 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Gives the points the saved CA pays for. Returns true when the plan changed.</summary>
+    // Preferred-move bits (see the "T:" keys): pairs that contradict each other.
+    static readonly (int A, int B)[] TraitConflicts =
+        [(37, 38), (51, 52), (8, 56), (5, 33), (6, 43), (28, 29), (57, 58), (0, 1), (39, 40), (57, 40), (58, 40), (24, 42), (3, 31)];
+
+    /// <summary>Traits that suit the position, best first. Wide players cut inside when their strong foot is the other side's.</summary>
+    static int[] TraitsFor(PlayerRecord p)
+    {
+        var slot = Enum.GetValues<PlayerPosition>().Where(x => (int)x < p.Positions.Length).MaxBy(x => p.Position(x));
+        bool rightFooted = p.Attribute(PlayerAttribute.RightFoot) >= p.Attribute(PlayerAttribute.LeftFoot);
+        bool left = slot is PlayerPosition.AttackingMidLeft or PlayerPosition.MidfielderLeft or PlayerPosition.DefenderLeft or PlayerPosition.WingBackLeft;
+        bool inverted = left ? rightFooted : !rightFooted;
+        return slot switch
+        {
+            PlayerPosition.DefenderCentral => [60, 15, 38, 33],
+            PlayerPosition.DefenderLeft or PlayerPosition.DefenderRight or PlayerPosition.WingBackLeft or PlayerPosition.WingBackRight
+                => [5, left ? 0 : 1, 59, 15],
+            PlayerPosition.DefensiveMidfielder => [22, 47, 15, 38],
+            PlayerPosition.MidfielderCentral => [22, 7, 47, 20],
+            PlayerPosition.AttackingMidCentral => [7, 3, 20, 10, 8],
+            PlayerPosition.AttackingMidLeft or PlayerPosition.AttackingMidRight or PlayerPosition.MidfielderLeft or PlayerPosition.MidfielderRight
+                => inverted ? [left ? 57 : 58, 46, 10, 3, 8] : [left ? 0 : 1, 40, 59, 46, 35],
+            PlayerPosition.Striker => p.Attribute(PlayerAttribute.Heading) >= 15 && p.Attribute(PlayerAttribute.Strength) >= 15
+                ? [3, 18, 10, 13, 42] : [3, 13, 10, 4, 42],
+            _ => [],
+        };
+    }
+
+    /// <summary>
+    /// After the plan is finished (or the player is at his PA) a trait that suits his position, one at a time with a gap of
+    /// some game days. Traits cost no CA. Returns true when the plan changed.
+    /// </summary>
+    bool FocusTrait(PlayerRecord player, FocusPlan plan)
+    {
+        var settings = Store().Settings;
+        if (!settings.Traits || plan.TraitsGiven.Count >= settings.TraitMax) return false;
+        bool finished = plan.Steps.Count > 0 && plan.Done >= plan.Steps.Count || player.CurrentAbility >= player.PotentialAbility;
+        if (!finished || backend.Session.ReadGameDate() is not { } today) return false;
+        if (DateOnly.TryParseExact(plan.LastTraitDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
+            && today.DayNumber - last.DayNumber < settings.TraitDays) return false;
+        if (focusMovesReader?.Invoke(player) is not { } bits) return false;
+        bool Has(int bit) => ((bits >> bit) & 1) == 1;
+        foreach (int bit in TraitsFor(player))
+        {
+            if (Has(bit) || TraitConflicts.Any(c => c.A == bit && Has(c.B) || c.B == bit && Has(c.A))) continue;
+            FocusWrite(player, "T:" + bit, 20);
+            plan.TraitsGiven.Add(bit);
+            plan.LastTraitDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            plan.LastGiven = FocusName("T:" + bit);
+            FocusSay($"Kariyer planı: {player.DisplayName} yeni karakteristik kazandı: {FocusName("T:" + bit).Replace("Karakteristik: ", "")}");
+            return true;
+        }
+        // Nothing left to give: stop looking.
+        plan.TraitsGiven.Add(-1);
+        while (plan.TraitsGiven.Count < settings.TraitMax) plan.TraitsGiven.Add(-1);
+        return true;
+    }
+
     bool FocusProcess(int id, ulong address)
     {
         var session = backend.Session;
@@ -492,6 +554,7 @@ public sealed partial class MainWindow
             changed = true;
         }
         if (plan.Done >= plan.Steps.Count && plan.Steps.Count > 0) note = "Plan tamamlandı";
+        changed |= FocusTrait(now, plan);
         if (note != plan.Note)
         {
             if (note == "Plan tamamlandı" || note.StartsWith("Koruma", StringComparison.Ordinal))
@@ -718,6 +781,9 @@ public sealed partial class MainWindow
         var youthAge = new TextBox { Text = s.AutoYouthMaxAge.ToString(CultureInfo.InvariantCulture), Width = 60 };
         var youthPa = new TextBox { Text = s.AutoYouthMinPa.ToString(CultureInfo.InvariantCulture), Width = 60 };
         var youthSpeed = new TextBox { Text = s.AutoYouthSpeed, Width = 60 };
+        var traits = new CheckBox { Content = "Gelişimi tamamlanan oyuncular mevkisine uygun karakteristik kazansın (CA harcamaz)", IsChecked = s.Traits };
+        var traitDays = new TextBox { Text = s.TraitDays.ToString(CultureInfo.InvariantCulture), Width = 60 };
+        var traitMax = new TextBox { Text = s.TraitMax.ToString(CultureInfo.InvariantCulture), Width = 60 };
 
         static double? Number(string? text) =>
             double.TryParse((text ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
@@ -741,7 +807,10 @@ public sealed partial class MainWindow
             s.Guard = g; s.MinAutoCa = min; s.NoRcaCa = nr;
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
             s.RoleMaxPerAttribute = per;
+            if (!int.TryParse(traitDays.Text, out int tDays) || tDays < 1 || tDays > 365) { FocusSay("Karakteristik aralığı 1 ile 365 gün arasında olmalı."); return; }
+            if (!int.TryParse(traitMax.Text, out int tMax) || tMax < 0 || tMax > 6) { FocusSay("Karakteristik sayısı 0 ile 6 arasında olmalı."); return; }
             s.AutoYouth = autoYouth.IsChecked == true; s.AutoYouthMaxAge = yAge; s.AutoYouthMinPa = yPa; s.AutoYouthSpeed = ySpeed;
+            s.Traits = traits.IsChecked == true; s.TraitDays = tDays; s.TraitMax = tMax;
             SaveFocus();
             if (s.AgeRule) FocusAgeRule();
             FocusSay("Kariyer planı ayarları kaydedildi.");
@@ -758,10 +827,12 @@ public sealed partial class MainWindow
         content.Children.Add(ageRule);
         content.Children.Add(FocusRow(FocusLabel("Bu yaş ve üstü"), ageLimit, FocusLabel("hız"), oldSpeed, FocusLabel("olsun (1 = normal)")));
         content.Children.Add(FocusLabel("Yaş kuralı hız verilmiş bütün oyunculara uygulanır, kariyer planı olmayanlara da."));
+        content.Children.Add(traits);
+        content.Children.Add(FocusRow(FocusLabel("Her"), traitDays, FocusLabel("günde bir, en fazla"), traitMax, FocusLabel("karakteristik")));
         content.Children.Add(autoYouth);
         content.Children.Add(FocusRow(FocusLabel("Yaş en fazla"), youthAge, FocusLabel("PA en az"), youthPa, FocusLabel("hız"), youthSpeed));
         content.Children.Add(FocusLabel("Gence, mevkisindeki en uygun 'topa sahipken' rolüne göre PA'ya kadar plan kurulur ve başlatılır."));
         content.Children.Add(save);
-        window = FocusWindow("Kariyer planı ayarları", content, 700, 560);
+        window = FocusWindow("Kariyer planı ayarları", content, 760, 640);
     }
 }
