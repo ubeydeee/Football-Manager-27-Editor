@@ -40,6 +40,8 @@ public sealed partial class MainWindow
         // "yyyy-MM-dd|CA" once per game day while the plan runs; used for the finish estimate and the chart.
         public List<string> History { get; set; } = [];
         public List<int> TraitsGiven { get; set; } = [];
+        // Traits the user picked, given in this order once development is finished.
+        public List<int> TraitQueue { get; set; } = [];
         public string LastTraitDate { get; set; } = "";
     }
 
@@ -476,27 +478,36 @@ public sealed partial class MainWindow
     bool FocusTrait(PlayerRecord player, FocusPlan plan)
     {
         var settings = Store().Settings;
-        if (!settings.Traits || plan.TraitsGiven.Count >= settings.TraitMax) return false;
+        var pending = plan.TraitQueue.Where(b => !plan.TraitsGiven.Contains(b)).ToList();
+        if (!settings.Traits || pending.Count == 0) return false;
         bool finished = plan.Steps.Count > 0 && plan.Done >= plan.Steps.Count || player.CurrentAbility >= player.PotentialAbility;
         if (!finished || backend.Session.ReadGameDate() is not { } today) return false;
         if (DateOnly.TryParseExact(plan.LastTraitDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
             && today.DayNumber - last.DayNumber < settings.TraitDays) return false;
         if (focusMovesReader?.Invoke(player) is not { } bits) return false;
         bool Has(int bit) => ((bits >> bit) & 1) == 1;
-        foreach (int bit in TraitsFor(player))
+        bool changed = false;
+        foreach (int bit in pending)
         {
-            if (Has(bit) || TraitConflicts.Any(c => c.A == bit && Has(c.B) || c.B == bit && Has(c.A))) continue;
+            string name = FocusName("T:" + bit).Replace("Karakteristik: ", "");
+            if (Has(bit)) { plan.TraitsGiven.Add(bit); changed = true; continue; }
+            if (TraitConflicts.FirstOrDefault(c => c.A == bit && Has(c.B) || c.B == bit && Has(c.A)) is { A: not 0 } or { B: not 0 } conflict
+                && (conflict.A == bit ? Has(conflict.B) : Has(conflict.A)))
+            {
+                int other = conflict.A == bit ? conflict.B : conflict.A;
+                plan.TraitsGiven.Add(bit);
+                FocusSay($"Kariyer planı: {player.DisplayName} için '{name}' atlandı, '{FocusName("T:" + other).Replace("Karakteristik: ", "")}' ile çelişiyor.");
+                changed = true;
+                continue;
+            }
             FocusWrite(player, "T:" + bit, 20);
             plan.TraitsGiven.Add(bit);
             plan.LastTraitDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             plan.LastGiven = FocusName("T:" + bit);
-            FocusSay($"Kariyer planı: {player.DisplayName} yeni karakteristik kazandı: {FocusName("T:" + bit).Replace("Karakteristik: ", "")}");
+            FocusSay($"Kariyer planı: {player.DisplayName} yeni karakteristik kazandı: {name}");
             return true;
         }
-        // Nothing left to give: stop looking.
-        plan.TraitsGiven.Add(-1);
-        while (plan.TraitsGiven.Count < settings.TraitMax) plan.TraitsGiven.Add(-1);
-        return true;
+        return changed;
     }
 
     bool FocusProcess(int id, ulong address)
@@ -781,9 +792,9 @@ public sealed partial class MainWindow
         var youthAge = new TextBox { Text = s.AutoYouthMaxAge.ToString(CultureInfo.InvariantCulture), Width = 60 };
         var youthPa = new TextBox { Text = s.AutoYouthMinPa.ToString(CultureInfo.InvariantCulture), Width = 60 };
         var youthSpeed = new TextBox { Text = s.AutoYouthSpeed, Width = 60 };
-        var traits = new CheckBox { Content = "Gelişimi tamamlanan oyuncular mevkisine uygun karakteristik kazansın (CA harcamaz)", IsChecked = s.Traits };
+        var traits = new CheckBox { Content = "Gelişimi tamamlanan oyuncular Gelişim Merkezi'nde seçtiğin karakteristikleri kazansın (CA harcamaz)", IsChecked = s.Traits };
         var traitDays = new TextBox { Text = s.TraitDays.ToString(CultureInfo.InvariantCulture), Width = 60 };
-        var traitMax = new TextBox { Text = s.TraitMax.ToString(CultureInfo.InvariantCulture), Width = 60 };
+
 
         static double? Number(string? text) =>
             double.TryParse((text ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
@@ -808,9 +819,9 @@ public sealed partial class MainWindow
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
             s.RoleMaxPerAttribute = per;
             if (!int.TryParse(traitDays.Text, out int tDays) || tDays < 1 || tDays > 365) { FocusSay("Karakteristik aralığı 1 ile 365 gün arasında olmalı."); return; }
-            if (!int.TryParse(traitMax.Text, out int tMax) || tMax < 0 || tMax > 6) { FocusSay("Karakteristik sayısı 0 ile 6 arasında olmalı."); return; }
+
             s.AutoYouth = autoYouth.IsChecked == true; s.AutoYouthMaxAge = yAge; s.AutoYouthMinPa = yPa; s.AutoYouthSpeed = ySpeed;
-            s.Traits = traits.IsChecked == true; s.TraitDays = tDays; s.TraitMax = tMax;
+            s.Traits = traits.IsChecked == true; s.TraitDays = tDays;
             SaveFocus();
             if (s.AgeRule) FocusAgeRule();
             FocusSay("Kariyer planı ayarları kaydedildi.");
@@ -828,7 +839,7 @@ public sealed partial class MainWindow
         content.Children.Add(FocusRow(FocusLabel("Bu yaş ve üstü"), ageLimit, FocusLabel("hız"), oldSpeed, FocusLabel("olsun (1 = normal)")));
         content.Children.Add(FocusLabel("Yaş kuralı hız verilmiş bütün oyunculara uygulanır, kariyer planı olmayanlara da."));
         content.Children.Add(traits);
-        content.Children.Add(FocusRow(FocusLabel("Her"), traitDays, FocusLabel("günde bir, en fazla"), traitMax, FocusLabel("karakteristik")));
+        content.Children.Add(FocusRow(FocusLabel("Seçtiğin karakteristiklerden her"), traitDays, FocusLabel("günde bir tane")));
         content.Children.Add(autoYouth);
         content.Children.Add(FocusRow(FocusLabel("Yaş en fazla"), youthAge, FocusLabel("PA en az"), youthPa, FocusLabel("hız"), youthSpeed));
         content.Children.Add(FocusLabel("Gence, mevkisindeki en uygun 'topa sahipken' rolüne göre PA'ya kadar plan kurulur ve başlatılır."));

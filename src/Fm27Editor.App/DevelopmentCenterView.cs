@@ -478,6 +478,10 @@ public sealed partial class MainWindow
         // Özellik tablosu
         var attributeGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), Margin = new Thickness(0, 2) };
         var efficient = DevText("", 12.5, UiKit.TextSecondary);
+        var traitPick = new ComboBox { Width = 380, MaxDropDownHeight = 420 };
+        var traitList = new ListBox { Height = 170, Background = UiKit.SurfaceAlt };
+        var traitState = DevText("", 12.5, UiKit.TextMuted);
+        Action? refreshTraits = null;
 
         var detail = new StackPanel { Spacing = 0, Margin = new Thickness(16, 12), IsVisible = false };
         var empty = new StackPanel
@@ -636,6 +640,7 @@ public sealed partial class MainWindow
 
             FillChoices(p);
             FillAttributes(p);
+            refreshTraits?.Invoke();
             UpdatePreview();
             if (roleFilledFor != id)
             {
@@ -948,6 +953,70 @@ public sealed partial class MainWindow
         columns.Children.Add(planCard);
         columns.Children.Add(addCard);
         detail.Children.Add(columns);
+        // ---------- Karakteristikler ----------
+        refreshTraits = () =>
+        {
+            if (selected is null || Plan() is not { } plan) return;
+            var p = selected;
+            ulong bits = focusMovesReader?.Invoke(p) ?? 0;
+            bool Has(int bit) => ((bits >> bit) & 1) == 1;
+            int keep = traitPick.SelectedIndex;
+            traitPick.ItemsSource = FocusStats.Where(x => x.Key.StartsWith("T:", StringComparison.Ordinal))
+                .Select(x => new FocusChoice(x.Key, x.Name.Replace("Karakteristik: ", "") + (Has(int.Parse(x.Key[2..])) ? "  (zaten var)" : ""))).ToList();
+            traitPick.SelectedIndex = keep;
+            int sel = traitList.SelectedIndex;
+            traitList.ItemsSource = plan.TraitQueue.Select((b, i) =>
+            {
+                bool given = plan.TraitsGiven.Contains(b);
+                string mark = given ? (Has(b) ? "✓" : "–") : i == plan.TraitQueue.FindIndex(x => !plan.TraitsGiven.Contains(x)) ? "►" : "•";
+                return $"{mark} {i + 1}. {FocusName("T:" + b).Replace("Karakteristik: ", "")}{(given && !Has(b) ? " (atlandı)" : "")}";
+            }).ToList();
+            if (sel < plan.TraitQueue.Count) traitList.SelectedIndex = sel;
+            bool finished = plan.Steps.Count > 0 && plan.Done >= plan.Steps.Count || p.CurrentAbility >= p.PotentialAbility;
+            int left = plan.TraitQueue.Count(b => !plan.TraitsGiven.Contains(b));
+            var st = Store().Settings;
+            traitState.Text = !st.Traits ? "Karakteristik verme Ayarlar'dan kapalı."
+                : plan.TraitQueue.Count == 0 ? "Liste boş: bu oyuncuya karakteristik verilmez."
+                : left == 0 ? "Listedeki karakteristiklerin hepsi verildi."
+                : finished ? $"Gelişim tamamlandı: {left} karakteristik kaldı, {st.TraitDays} günde bir verilir."
+                : $"Gelişim bitince (plan tamamlanınca ya da PA'ya ulaşınca) {st.TraitDays} günde bir verilir. {left} karakteristik bekliyor.";
+        };
+        var addTrait = FocusButton("Ekle", () =>
+        {
+            if (Plan() is not { } plan || traitPick.SelectedItem is not FocusChoice c) return;
+            int bit = int.Parse(c.Key[2..]);
+            if (plan.TraitQueue.Contains(bit)) { FocusSay("Bu karakteristik listede zaten var."); return; }
+            var clash = TraitConflicts.Where(x => x.A == bit || x.B == bit).Select(x => x.A == bit ? x.B : x.A).FirstOrDefault(o => plan.TraitQueue.Contains(o));
+            if (plan.TraitQueue.Contains(clash) && TraitConflicts.Any(x => (x.A == bit && x.B == clash) || (x.B == bit && x.A == clash)))
+            { FocusSay($"Listedeki '{FocusName("T:" + clash).Replace("Karakteristik: ", "")}' ile çelişiyor."); return; }
+            plan.TraitQueue.Add(bit);
+            Changed();
+        });
+        void MoveTrait(int by)
+        {
+            if (Plan() is not { } plan) return;
+            int i = traitList.SelectedIndex, j = i + by;
+            if (i < 0 || j < 0 || j >= plan.TraitQueue.Count) return;
+            (plan.TraitQueue[i], plan.TraitQueue[j]) = (plan.TraitQueue[j], plan.TraitQueue[i]);
+            Changed();
+            traitList.SelectedIndex = j;
+        }
+        var removeTrait = FocusButton("Seçileni sil", () =>
+        {
+            if (Plan() is not { } plan) return;
+            int i = traitList.SelectedIndex;
+            if (i < 0 || i >= plan.TraitQueue.Count) return;
+            plan.TraitsGiven.Remove(plan.TraitQueue[i]);
+            plan.TraitQueue.RemoveAt(i);
+            Changed();
+        });
+        var traitBody = new StackPanel { Spacing = 8 };
+        traitBody.Children.Add(FocusRow(traitPick, addTrait));
+        traitBody.Children.Add(traitList);
+        traitBody.Children.Add(FocusRow(FocusButton("Yukarı", () => MoveTrait(-1)), FocusButton("Aşağı", () => MoveTrait(1)), removeTrait));
+        traitBody.Children.Add(traitState);
+        detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
+
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
 
