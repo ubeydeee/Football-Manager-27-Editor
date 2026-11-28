@@ -80,8 +80,8 @@ public sealed partial class MainWindow
                 string league = squad.GroupBy(x => x.DivisionName).OrderByDescending(g => g.Count()).First().Key;
                 long? reputation = null;
                 try { reputation = session.ClubFields.Read(club.Address, ClubField.TeamReputation); } catch (Exception) { }
-                // Facilities matter most, but a club's reputation and level guard against a facility value that looks off.
-                double score = training * 1.5 + (reputation ?? 0) / 500.0 + (level - p.CurrentAbility) * 0.6 + (starter ? 10 : -10 * (rivals.Count - slots + 1));
+                // Facilities first (checked against the game: Burton trains at St George's Park, 20/20); reputation only breaks ties.
+                double score = training * 3 + (reputation ?? 0) / 1000.0 + (level - p.CurrentAbility) * 0.6 + (starter ? 10 : -10 * (rivals.Count - slots + 1));
                 result.Add(new LoanClub(club, team, training, level, rivals.Count, rivals.FirstOrDefault(), league, starter, score, reputation));
             }
             return result.OrderByDescending(x => x.Score).Take(20).ToList();
