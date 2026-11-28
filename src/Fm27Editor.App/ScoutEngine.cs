@@ -35,6 +35,21 @@ public sealed partial class MainWindow
         public IReadOnlyList<(string Key, int Weight)> Weights { get; init; } = [];
         public ScoutGoal Goal { get; init; } = ScoutGoal.Balanced;
         public IReadOnlySet<int>? OnlyIds { get; init; }
+        /// <summary>When set, the search ranks by likeness to this player instead of role fit.</summary>
+        public PlayerRecord? SimilarTo { get; init; }
+    }
+
+    /// <summary>What the scout remembers of a shortlisted player, to show what changed at the next connect.</summary>
+    internal sealed class ScoutSnapshot
+    {
+        public DateOnly Seen { get; set; }
+        public int Ca { get; set; }
+        public int Pa { get; set; }
+        public long? Value { get; set; }
+        public string Club { get; set; } = "";
+        public DateOnly? Expires { get; set; }
+        public string? Transfer { get; set; }
+        public long? ReleaseFee { get; set; }
     }
 
     /// <summary>The parts of a contract the scout uses: transfer and loan listing and the clauses.</summary>
@@ -64,7 +79,9 @@ public sealed partial class MainWindow
         public long? SimilarMedian { get; set; }
         public List<string> Bargains { get; } = [];
         public double? VsSquad { get; set; }
+        public double? Similarity { get; set; }
         public bool Shortlisted { get; set; }
+        public string Changes { get; set; } = "";
         public string BargainText => string.Join(" · ", Bargains);
     }
 
@@ -117,7 +134,67 @@ public sealed partial class MainWindow
         }
 
         public static double Fit(PlayerRecord p, ScoutCriteria c) =>
-            c.Weights.Count > 0 ? CustomFit(p, c.Weights) : DeskRoleScore(p, c.Position ?? BestPosition(p), c.Role);
+            c.SimilarTo is { } target ? Similarity(target, p) ?? 0
+            : c.Weights.Count > 0 ? CustomFit(p, c.Weights) : DeskRoleScore(p, c.Position ?? BestPosition(p), c.Role);
+
+        /// <summary>The attributes that describe how a player plays: technical (goalkeeping for a keeper), mental and physical, without the feet.</summary>
+        public static PlayerAttribute[] ProfileAttributes(bool keeper) => Enum.GetValues<PlayerAttribute>().Where(a =>
+            PlayerAttributeInfo.GroupOf(a) switch
+            {
+                AttributeGroup.Mental or AttributeGroup.Physical => a is not PlayerAttribute.LeftFoot and not PlayerAttribute.RightFoot,
+                AttributeGroup.Technical => !keeper,
+                AttributeGroup.Goalkeeping => keeper,
+                _ => false,
+            }).ToArray();
+
+        /// <summary>
+        /// Likeness of two players' attribute profiles on 0-100: 100 minus 10 for every point of mean difference of the shown
+        /// 1-20 values (a mean gap of 1 is 90, of 3 is 70). Null when they share no readable attribute.
+        /// </summary>
+        public static double? Similarity(PlayerRecord a, PlayerRecord b)
+        {
+            bool keeper = BestPosition(a) == PlayerPosition.Goalkeeper;
+            double sum = 0;
+            int n = 0;
+            foreach (var attribute in ProfileAttributes(keeper))
+            {
+                int i = (int)attribute;
+                if (i >= a.RawAttributes.Length || i >= b.RawAttributes.Length || a.RawAttributes[i] == 0 || b.RawAttributes[i] == 0) continue;
+                sum += Math.Abs(a.Attribute(attribute) - b.Attribute(attribute));
+                n++;
+            }
+            return n == 0 ? null : Math.Clamp(100 - sum / n * 10, 0, 100);
+        }
+
+        public static string TransferText(TransferListing? t) => t switch
+        {
+            TransferListing.Listed => "satış listesinde", TransferListing.ByRequest => "kendi isteğiyle satış listesinde",
+            TransferListing.NotForSale => "satılık değil", TransferListing.None => "listede değil", _ => "bilinmiyor",
+        };
+
+        public static ScoutSnapshot Snapshot(PlayerRecord p, long? value, ScoutContract? contract, DateOnly today) => new()
+        {
+            Seen = today, Ca = p.CurrentAbility, Pa = p.PotentialAbility, Value = value, Club = p.Club is null ? "" : p.ClubName,
+            Expires = p.Club is null ? null : p.Contract?.Expires, Transfer = contract is null ? null : TransferText(contract.Transfer),
+            ReleaseFee = contract?.ReleaseFee,
+        };
+
+        /// <summary>What changed between two snapshots, in Turkish; empty when nothing did. Contract parts are compared only when both were read.</summary>
+        public static List<string> Changes(ScoutSnapshot before, ScoutSnapshot now, Func<long, string> money, Func<DateOnly?, string> date)
+        {
+            var list = new List<string>();
+            static string Signed(int d) => d > 0 ? "+" + d : d.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (now.Ca != before.Ca) list.Add($"CA {Signed(now.Ca - before.Ca)} ({before.Ca}→{now.Ca})");
+            if (now.Pa != before.Pa && now.Pa > 0 && before.Pa > 0) list.Add($"PA {Signed(now.Pa - before.Pa)} ({before.Pa}→{now.Pa})");
+            if (now.Value != before.Value && now.Value is { } nv && before.Value is { } bv) list.Add($"değer {money(bv)}→{money(nv)}");
+            if (now.Club != before.Club)
+                list.Add(now.Club.Length == 0 ? $"serbest kaldı ({before.Club})" : before.Club.Length == 0 ? $"{now.Club} ile anlaştı" : $"transfer: {before.Club}→{now.Club}");
+            else if (now.Expires != before.Expires && now.Club.Length > 0) list.Add($"sözleşme bitişi {date(before.Expires)}→{date(now.Expires)}");
+            if (now.Transfer is { } nt && before.Transfer is { } bt && nt != bt) list.Add(nt);
+            if (now.Club == before.Club && now.Transfer is not null && before.Transfer is not null && now.ReleaseFee != before.ReleaseFee)
+                list.Add(now.ReleaseFee is { } f ? before.ReleaseFee is { } old ? $"madde {money(old)}→{money(f)}" : $"madde eklendi: {money(f)}" : "maddesi kalktı");
+            return list;
+        }
 
         /// <summary>PA on 0-100; an unresolved (negative) PA falls back to CA, the only ability the game has fixed.</summary>
         public static double PotentialScore(PlayerRecord p) =>
@@ -174,6 +251,13 @@ public sealed partial class MainWindow
             if (c.OnlyIds is { } ids && !ids.Contains(p.Id.Value)) return false;
             if (gender is { } g && g != Gender.Unknown && p.Gender != g) return false;
             if (c.ExcludeClub && myClub is { } mine && p.Club?.Address == mine) return false;
+            if (c.SimilarTo is { } target)
+            {
+                if (p.Id == target.Id) return false;
+                var refPosition = BestPosition(target);
+                if ((refPosition == PlayerPosition.Goalkeeper) != (BestPosition(p) == PlayerPosition.Goalkeeper)) return false;
+                if (c.Position is null && Familiarity(p, refPosition) < c.MinFamiliarity) return false;
+            }
             if (p.AgeOn(today) is not { } age || age < c.MinAge || age > c.MaxAge) return false;
             if (p.CurrentAbility < c.MinCa) return false;
             if (c.MinPa > 0 && Math.Max(p.PotentialAbility, p.CurrentAbility) < c.MinPa) return false;
@@ -263,6 +347,7 @@ public sealed partial class MainWindow
                     Shortlisted = shortlist.Contains(p.Id!.Value),
                 };
                 row.Fit = Fit(p, c);
+                if (c.SimilarTo is not null) row.Similarity = row.Fit;
                 row.Potential = PotentialScore(p);
                 return row;
             }).ToList();
@@ -293,7 +378,7 @@ public sealed partial class MainWindow
             }
 
             double? squadBest = null;
-            if (myClub is { } club && c.Position is { } position)
+            if (myClub is { } club && c.Position is { } position && c.SimilarTo is null)
             {
                 var mine = all.Where(p => p.Club?.Address == club && p.Id is not null && Familiarity(p, position) >= 15)
                     .GroupBy(p => p.Id).Select(g => g.First()).ToList();

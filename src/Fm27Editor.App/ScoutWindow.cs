@@ -24,6 +24,39 @@ public sealed partial class MainWindow
         sealed class ScoutStore
         {
             public List<int> Shortlist { get; set; } = [];
+            /// <summary>Shortlisted player ID to what was seen of him at the last connect.</summary>
+            public Dictionary<int, ScoutSnapshot> Watch { get; set; } = [];
+            public List<SavedSearch> Searches { get; set; } = [];
+        }
+
+        sealed record KeyValue(string Key, int Value);
+
+        /// <summary>A named set of filter values, as the controls hold them.</summary>
+        sealed class SavedSearch
+        {
+            public string Name { get; set; } = "";
+            public string PlayerName { get; set; } = "";
+            public int Position { get; set; }
+            public int Familiarity { get; set; } = 1;
+            public string? Role { get; set; }
+            public int Goal { get; set; } = 1;
+            public int MinAge { get; set; } = 15;
+            public int MaxAge { get; set; } = 45;
+            public int MinCa { get; set; }
+            public int MinPa { get; set; }
+            public long MaxValue { get; set; }
+            public long MaxWage { get; set; }
+            public string Nation { get; set; } = "";
+            public string Division { get; set; } = "";
+            public string Club { get; set; } = "";
+            public int Expiry { get; set; }
+            public bool ReleaseOnly { get; set; }
+            public long MaxRelease { get; set; }
+            public bool Bargains { get; set; }
+            public bool ExcludeMine { get; set; } = true;
+            public bool OnlyShortlist { get; set; }
+            public List<KeyValue> Minimums { get; set; } = [];
+            public List<KeyValue> Weights { get; set; } = [];
         }
 
         static string StoreFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fm27Editor", "scout.json");
@@ -37,6 +70,13 @@ public sealed partial class MainWindow
         ulong? myClub;
         Gender? myGender;
         readonly HashSet<int> shortlist;
+        readonly ScoutStore store;
+        /// <summary>Set when scout.json could not be read: it is then never overwritten.</summary>
+        string? storeError;
+        readonly Dictionary<int, string> changes = [];
+        PlayerRecord? similarTarget;
+        readonly ComboBox savedBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "Kayıtlı arama seç" };
+        readonly TextBox saveName = Input("Arama adı");
         CancellationTokenSource? searchCts;
         ScoutCriteria lastCriteria = new();
         List<ScoutRow> rows = [];
@@ -79,7 +119,9 @@ public sealed partial class MainWindow
             Background = UiKit.WindowBg;
             Foreground = UiKit.TextPrimary;
             FontSize = 13;
-            shortlist = LoadShortlist();
+            store = LoadStore(out storeError);
+            shortlist = store.Shortlist.ToHashSet();
+            FillSaved();
             _ = Catalog();
 
             posBox.ItemsSource = new[] { "Hepsi" }.Concat(DeskPositions.Select(PositionTr)).ToList();
@@ -180,6 +222,51 @@ public sealed partial class MainWindow
         Control BuildFilters()
         {
             var panel = new StackPanel { Spacing = 2 };
+            panel.Children.Add(ToolGrid.ToolSectionHeader("KAYITLI ARAMALAR", true));
+            panel.Children.Add(savedBox);
+            var load = ActionButton("Yükle ve ara", async () =>
+            {
+                if (savedBox.SelectedIndex < 0 || savedBox.SelectedIndex >= store.Searches.Count) { status.Text = "Önce kayıtlı bir arama seç."; return; }
+                var saved = store.Searches[savedBox.SelectedIndex];
+                Apply(saved);
+                saveName.Text = saved.Name;
+                similarTarget = null;
+                await SearchAsync();
+            });
+            var delete = new Button { Content = "Sil" };
+            delete.Click += (_, _) =>
+            {
+                if (savedBox.SelectedIndex < 0 || savedBox.SelectedIndex >= store.Searches.Count) return;
+                string name = store.Searches[savedBox.SelectedIndex].Name;
+                store.Searches.RemoveAt(savedBox.SelectedIndex);
+                TrySave("Kayıtlı aramalar");
+                FillSaved();
+                status.Text = $"\"{name}\" araması silindi.";
+            };
+            var savedActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            savedActions.Children.Add(load);
+            savedActions.Children.Add(delete);
+            panel.Children.Add(savedActions);
+            var save = new Button { Content = "Kaydet" };
+            save.Click += (_, _) =>
+            {
+                string name = saveName.Text?.Trim() ?? "";
+                if (name.Length == 0) { status.Text = "Aramaya bir ad ver."; return; }
+                var current = Capture(name);
+                int existing = store.Searches.FindIndex(x => string.Equals(x.Name, name, StringComparison.CurrentCultureIgnoreCase));
+                if (existing >= 0) store.Searches[existing] = current; else store.Searches.Add(current);
+                TrySave("Kayıtlı aramalar");
+                FillSaved();
+                savedBox.SelectedIndex = store.Searches.FindIndex(x => x.Name == name);
+                status.Text = existing >= 0 ? $"\"{name}\" araması güncellendi." : $"\"{name}\" araması kaydedildi.";
+            };
+            var saveRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 0) };
+            DockPanel.SetDock(save, Dock.Right);
+            save.Margin = new Thickness(6, 0, 0, 0);
+            saveRow.Children.Add(save);
+            saveRow.Children.Add(saveName);
+            panel.Children.Add(saveRow);
+            panel.Children.Add(ToolGrid.ToolSectionHeader("ARAMA"));
             panel.Children.Add(Caption("Oyuncu adı"));
             panel.Children.Add(nameBox);
             panel.Children.Add(Caption("Mevki"));
@@ -218,7 +305,7 @@ public sealed partial class MainWindow
             panel.Children.Add(StatPicker(1, 5, 3, "Ekle", (key, value) => { weights.RemoveAll(m => m.Key == key); weights.Add((key, value)); RefreshLists(); }));
             panel.Children.Add(weightList);
 
-            var search = ActionButton("Ara", SearchAsync);
+            var search = ActionButton("Ara", () => { similarTarget = null; return SearchAsync(); });
             search.Classes.Add("accent");
             var clear = new Button { Content = "Temizle" };
             clear.Click += (_, _) => ClearFilters();
@@ -267,6 +354,56 @@ public sealed partial class MainWindow
             Fill(weightList, weights, (k, v) => $"{FocusName(k)} × {v}");
         }
 
+        void FillSaved()
+        {
+            savedBox.ItemsSource = store.Searches.Select(x => x.Name).ToList();
+            savedBox.SelectedIndex = -1;
+        }
+
+        SavedSearch Capture(string name) => new()
+        {
+            Name = name,
+            PlayerName = nameBox.Text?.Trim() ?? "",
+            Position = Math.Max(0, posBox.SelectedIndex),
+            Familiarity = Math.Max(0, famBox.SelectedIndex),
+            Role = roleBox.SelectedIndex > 0 && roleBox.SelectedIndex < roles.Count ? roles[roleBox.SelectedIndex]?.Id : null,
+            Goal = Math.Max(0, goalBox.SelectedIndex),
+            MinAge = (int)(minAge.Value ?? 15), MaxAge = (int)(maxAge.Value ?? 45),
+            MinCa = (int)(minCa.Value ?? 0), MinPa = (int)(minPa.Value ?? 0),
+            MaxValue = (long)(maxValue.Value ?? 0), MaxWage = (long)(maxWage.Value ?? 0),
+            Nation = nationBox.Text?.Trim() ?? "", Division = divisionBox.Text?.Trim() ?? "", Club = clubBox.Text?.Trim() ?? "",
+            Expiry = Math.Max(0, expiryBox.SelectedIndex),
+            ReleaseOnly = releaseOnly.IsChecked == true, MaxRelease = (long)(maxRelease.Value ?? 0),
+            Bargains = bargainsOnly.IsChecked == true, ExcludeMine = excludeMine.IsChecked == true, OnlyShortlist = onlyShortlist.IsChecked == true,
+            Minimums = minimums.Select(m => new KeyValue(m.Key, m.Value)).ToList(),
+            Weights = weights.Select(w => new KeyValue(w.Key, w.Weight)).ToList(),
+        };
+
+        void Apply(SavedSearch s)
+        {
+            static int Index(int value, int count) => value >= 0 && value < count ? value : 0;
+            nameBox.Text = s.PlayerName;
+            posBox.SelectedIndex = Index(s.Position, DeskPositions.Length + 1);
+            FillRoles();
+            int role = roles.FindIndex(r => r is not null && r.Id == s.Role);
+            roleBox.SelectedIndex = role > 0 ? role : 0;
+            famBox.SelectedIndex = Index(s.Familiarity, 3);
+            goalBox.SelectedIndex = Index(s.Goal, 3);
+            minAge.Value = Math.Clamp(s.MinAge, 15, 45); maxAge.Value = Math.Clamp(s.MaxAge, 15, 45);
+            minCa.Value = Math.Clamp(s.MinCa, 0, 200); minPa.Value = Math.Clamp(s.MinPa, 0, 200);
+            maxValue.Value = Math.Max(0, s.MaxValue); maxWage.Value = Math.Max(0, s.MaxWage);
+            nationBox.Text = s.Nation; divisionBox.Text = s.Division; clubBox.Text = s.Club;
+            expiryBox.SelectedIndex = Index(s.Expiry, 4);
+            releaseOnly.IsChecked = s.ReleaseOnly; maxRelease.Value = Math.Max(0, s.MaxRelease);
+            bargainsOnly.IsChecked = s.Bargains; excludeMine.IsChecked = s.ExcludeMine; onlyShortlist.IsChecked = s.OnlyShortlist;
+            var known = Stats.Select(x => x.Key).ToHashSet();
+            minimums.Clear();
+            minimums.AddRange(s.Minimums.Where(m => known.Contains(m.Key)).Select(m => (m.Key, Math.Clamp(m.Value, 1, 20))));
+            weights.Clear();
+            weights.AddRange(s.Weights.Where(w => known.Contains(w.Key)).Select(w => (w.Key, Math.Clamp(w.Value, 1, 5))));
+            RefreshLists();
+        }
+
         void ClearFilters()
         {
             nameBox.Text = nationBox.Text = divisionBox.Text = clubBox.Text = "";
@@ -276,6 +413,7 @@ public sealed partial class MainWindow
             minAge.Value = 15; maxAge.Value = 45; minCa.Value = 0; minPa.Value = 0; maxValue.Value = 0; maxWage.Value = 0;
             expiryBox.SelectedIndex = 0; releaseOnly.IsChecked = false; maxRelease.Value = 0; bargainsOnly.IsChecked = false; excludeMine.IsChecked = true; onlyShortlist.IsChecked = false;
             minimums.Clear(); weights.Clear();
+            similarTarget = null;
             RefreshLists();
         }
 
@@ -300,6 +438,7 @@ public sealed partial class MainWindow
                 BargainsOnly = bargainsOnly.IsChecked == true,
                 ExcludeClub = excludeMine.IsChecked == true,
                 OnlyIds = onlyShortlist.IsChecked == true ? shortlist.ToHashSet() : null,
+                SimilarTo = similarTarget,
                 Minimums = minimums.ToList(),
                 Weights = weights.ToList(),
             };
@@ -347,7 +486,11 @@ public sealed partial class MainWindow
             status.Text = $"{players.Count:N0} oyuncu okundu · oyun tarihi {DateSetting.Format(today)}" +
                 (clubName.Length > 0 ? $" · kulübün {clubName}" : " · menajerin kulübü bulunamadı") +
                 (loaded.Budget is { } b ? $" · kalan transfer bütçen {SaleMoney(b)}" : "");
+            int changed = TrackShortlist();
+            string loadedText = status.Text;
             await SearchAsync();
+            status.Text = loadedText + (changed > 0 ? $" · kısa listende {changed} oyuncuda değişiklik var (Değişim sütunu)" : "") +
+                (storeError is not null ? " · " + storeError : "");
         }
 
         async Task SearchAsync()
@@ -369,8 +512,9 @@ public sealed partial class MainWindow
             var result = await Task.Run(() => ScoutEngine.Run(all, criteria, date, mineAddress, gender, list, contracts, cts.Token), cts.Token);
             if (cts.IsCancellationRequested) return;
             rows = result.Rows.ToList();
+            foreach (var row in rows) row.Changes = row.Player.Id is { } rid && changes.TryGetValue(rid, out var text) ? text : "";
             ToolGrid.SetItems(grid, rows);
-            string fit = criteria.Weights.Count > 0 ? "özel ağırlıkların" : criteria.Role is { } r ? RoleNameTr(r.Id) : criteria.Position is { } p ? $"{PositionTr(p)} için en uygun rolü" : "her oyuncunun en iyi mevkisindeki en uygun rolü";
+            string fit = criteria.SimilarTo is { } like ? $"{like.DisplayName} oyuncusuna benzerlik" : criteria.Weights.Count > 0 ? "özel ağırlıkların" : criteria.Role is { } r ? RoleNameTr(r.Id) : criteria.Position is { } p ? $"{PositionTr(p)} için en uygun rolü" : "her oyuncunun en iyi mevkisindeki en uygun rolü";
             status.Text = result.Matched == 0
                 ? "Bu şartlara uyan oyuncu yok; yaş, değer ya da özellik sınırlarını genişlet."
                 : $"{result.Matched:N0} oyuncu uydu, en iyi {rows.Count} gösteriliyor · rol puanı: {fit} · öneri: {ScoutEngine.GoalWeights(criteria.Goal)}" +
@@ -390,12 +534,14 @@ public sealed partial class MainWindow
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("CA", r => r.Player.CurrentAbility.ToString(CultureInfo.InvariantCulture), 44, "Mevcut yetenek"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("PA", r => r.Player.PotentialAbility > 0 ? r.Player.PotentialAbility.ToString(CultureInfo.InvariantCulture) : "?", 44, "Potansiyel yetenek; ? = oyun henüz belirlemedi"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Rol", r => Num(r.Fit), 52, "Rol uyumu (0-100)"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Benzerlik", r => r.Similarity is { } v ? "%" + v.ToString("0", CultureInfo.InvariantCulture) : "", 70, "Seçtiğin oyuncunun özellik profiline benzerlik"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Öneri", r => Num(r.Score), 56, "Öneri puanı: rol uyumu, potansiyel ve değerin hedefe göre ağırlıklı ortalaması"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Kadroya göre", r => r.VsSquad is { } d ? (d >= 0 ? "+" : "") + Num(d) : "", 84, "Rol puanının kadrondaki bu mevkinin en iyisine farkı"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Değer", r => r.Value is { } v ? SaleMoney(v) : "?", 74, "Oyunun değeri; yoksa benzer oyuncuların ortası", r => r.ValueSource));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Maaş", r => r.Player.Contract is { } c ? SaleMoney(c.Wage) : "", 66, "Haftalık maaş"));
             grid.Columns.Add(ToolGrid.Text<ScoutRow>("Sözleşme", r => r.Player.Contract?.Expires is { } e ? DateSetting.Format(e) : "", 86, "Sözleşme bitişi"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Madde", r => r.Contract?.ReleaseFee is { } f ? SaleMoney(f) : "", 70, "Serbest kalma maddesi (asgari bonservis)"));
+            grid.Columns.Add(ToolGrid.StarText<ScoutRow>("Değişim", r => r.Changes, 1.6, 90, "Kısa listedeki oyuncunun son bağlanıştan beri değişenleri", "#FACC15"));
             grid.Columns.Add(ToolGrid.StarText<ScoutRow>("Fırsat", r => r.BargainText, 2, 120, "Neden fırsat: serbest, ön sözleşme, satış listesi, ucuz madde, benzerlerinden ucuz", "#22C55E"));
             ToolGrid.EnableSort<ScoutRow>(grid, new Dictionary<string, Func<ScoutRow, IComparable?>>
             {
@@ -405,6 +551,7 @@ public sealed partial class MainWindow
                 ["Rol"] = r => r.Fit, ["Öneri"] = r => r.Score, ["Kadroya göre"] = r => r.VsSquad, ["Değer"] = r => r.Value,
                 ["Maaş"] = r => r.Player.Contract?.Wage, ["Sözleşme"] = r => r.Player.Contract?.Expires,
                 ["Madde"] = r => r.Contract?.ReleaseFee, ["Fırsat"] = r => r.Bargains.Count,
+                ["Benzerlik"] = r => r.Similarity, ["Değişim"] = r => r.Changes.Length > 0,
             });
         }
 
@@ -452,12 +599,30 @@ public sealed partial class MainWindow
             {
                 if (p.Id is not { } id) return;
                 row.Shortlisted = !row.Shortlisted;
-                if (row.Shortlisted) shortlist.Add(id); else shortlist.Remove(id);
-                try { SaveShortlist(); } catch (Exception ex) { status.Text = "Kısa liste kaydedilemedi: " + UserMessage.For(ex); }
+                if (row.Shortlisted)
+                {
+                    shortlist.Add(id);
+                    store.Watch[id] = ScoutEngine.Snapshot(p, row.Value, row.Contract ?? ReadContract(p), today);
+                }
+                else shortlist.Remove(id);
+                TrySave("Kısa liste");
                 ToolGrid.SetItems(grid, rows);
                 grid.SelectedItem = row;
             };
-            detail.Children.Add(toggle);
+            var similar = ActionButton("Benzerlerini bul", async () =>
+            {
+                similarTarget = p;
+                await SearchAsync();
+            });
+            ToolTip.SetTip(similar, "Bu oyuncunun özellik profiline en çok benzeyenleri, soldaki filtrelerle (yaş, değer, sözleşme…) arar. Ara düğmesi normal aramaya döner.");
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 4) };
+            toggle.Margin = new Thickness(0);
+            actions.Children.Add(toggle);
+            actions.Children.Add(similar);
+            detail.Children.Add(actions);
+            if (row.Changes.Length > 0) detail.Children.Add(Line("Değişim: " + row.Changes, UiKit.Brush("#FACC15")));
+            if (row.Similarity is { } likeness && similarTarget is { } target)
+                detail.Children.Add(Line($"{target.DisplayName} oyuncusuna benzerlik %{likeness:0}", DevPurple));
 
             detail.Children.Add(ToolGrid.ToolSectionHeader("EN UYGUN ROLLERİ"));
             if (Catalog() is { } catalog)
@@ -541,20 +706,60 @@ public sealed partial class MainWindow
             status.Text = $"{rows.Count} oyuncu {file.Name} dosyasına aktarıldı.";
         }
 
-        static HashSet<int> LoadShortlist()
+        static ScoutStore LoadStore(out string? error)
         {
-            try
-            {
-                if (!File.Exists(StoreFile)) return [];
-                return (JsonSerializer.Deserialize<ScoutStore>(File.ReadAllText(StoreFile))?.Shortlist ?? []).ToHashSet();
-            }
-            catch (Exception) { return []; }
+            error = null;
+            try { return File.Exists(StoreFile) ? JsonSerializer.Deserialize<ScoutStore>(File.ReadAllText(StoreFile)) ?? new ScoutStore() : new ScoutStore(); }
+            catch (Exception ex) { error = $"{StoreFile} okunamadı ({ex.Message}); kısa liste ve kayıtlı aramalar bu açılışta kaydedilmeyecek."; return new ScoutStore(); }
         }
 
-        void SaveShortlist()
+        void SaveStore()
         {
+            if (storeError is not null) throw new InvalidOperationException(storeError);
+            store.Shortlist = shortlist.OrderBy(x => x).ToList();
+            foreach (int id in store.Watch.Keys.Where(id => !shortlist.Contains(id)).ToList()) store.Watch.Remove(id);
             Directory.CreateDirectory(Path.GetDirectoryName(StoreFile)!);
-            File.WriteAllText(StoreFile, JsonSerializer.Serialize(new ScoutStore { Shortlist = shortlist.OrderBy(x => x).ToList() }));
+            string temp = StoreFile + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(store, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, StoreFile, true);
+        }
+
+        void TrySave(string what)
+        {
+            try { SaveStore(); }
+            catch (Exception ex) { status.Text = $"{what} kaydedilemedi: {UserMessage.For(ex)}"; }
+        }
+
+        ScoutContract? ReadContract(PlayerRecord p)
+        {
+            if (session is not { } s || p.Club is null || p.Contract is null) return null;
+            try { return s.Contracts.Read(p) is { } d ? new ScoutContract(d.Transfer, d.Loan, d.Terms) : null; }
+            catch (Exception) { return null; }
+        }
+
+        long? ValueOf(PlayerRecord p) => SaleValue(p, players).Value;
+
+        /// <summary>
+        /// Compares every shortlisted player with what was seen at the last connect, keeps the differences for this session and
+        /// stores the new state. A snapshot from a later game date than now (an older save) is replaced without comparing.
+        /// </summary>
+        int TrackShortlist()
+        {
+            changes.Clear();
+            var byId = players.Where(p => p.Id is not null).GroupBy(p => p.Id!.Value).ToDictionary(g => g.Key, g => g.First());
+            foreach (int id in shortlist)
+            {
+                if (!byId.TryGetValue(id, out var p)) continue;
+                var now = ScoutEngine.Snapshot(p, ValueOf(p), ReadContract(p), today);
+                if (store.Watch.TryGetValue(id, out var before) && before.Seen <= today)
+                {
+                    var list = ScoutEngine.Changes(before, now, SaleMoney, DateSetting.Format);
+                    if (list.Count > 0) changes[id] = $"{string.Join(" · ", list)} (son bakış {DateSetting.Format(before.Seen)})";
+                }
+                store.Watch[id] = now;
+            }
+            if (shortlist.Count > 0) TrySave("Kısa liste");
+            return changes.Count;
         }
 
         protected override void OnClosed(EventArgs e)

@@ -123,5 +123,32 @@ public sealed class ScoutEngineTests
         Assert.False(Engine.Matches(withContract, six with { Expiry = MainWindow.ScoutExpiry.FreeOnly }, Today, null, null));
         Assert.False(Engine.Matches(withContract, six, Today.AddDays(-100), null, null));
     }
+
+    [Fact]
+    public void SimilarityIsHundredMinusTenPerPointOfMeanGap()
+    {
+        var a = Player(1, new DateOnly(2000, 1, 1), 120, 130);
+        var b = Player(2, new DateOnly(2000, 1, 1), 120, 130, (PlayerAttribute.Pace, 16), (PlayerAttribute.Finishing, 13));
+        // Outfield profile: 14 technical + 14 mental + 8 physical (feet left out) = 36 attributes, all 10 by default.
+        Assert.Equal(36, Engine.ProfileAttributes(false).Length);
+        // Gaps 6 + 3 = 9 over 36 = 0.25, so 100 - 2.5.
+        Assert.Equal(97.5, Engine.Similarity(a, b)!.Value, 6);
+        Assert.Equal(100, Engine.Similarity(a, a)!.Value, 6);
+    }
+
+    [Fact]
+    public void ChangesListWhatMovedSinceTheLastLook()
+    {
+        static string Money(long v) => (v / 1_000_000) + "M";
+        static string Date(DateOnly? d) => d?.ToString("yyyy-MM-dd") ?? "";
+        var before = new MainWindow.ScoutSnapshot { Ca = 120, Pa = 150, Value = 5_000_000, Club = "A", Expires = new DateOnly(2028, 6, 30), Transfer = "listede değil" };
+        var now = new MainWindow.ScoutSnapshot { Ca = 126, Pa = 150, Value = 8_000_000, Club = "A", Expires = new DateOnly(2028, 6, 30), Transfer = "satış listesinde", ReleaseFee = 10_000_000 };
+        Assert.Equal(new[] { "CA +6 (120→126)", "değer 5M→8M", "satış listesinde", "madde eklendi: 10M" }, Engine.Changes(before, now, Money, Date));
+        var moved = new MainWindow.ScoutSnapshot { Ca = 120, Pa = 150, Value = 5_000_000, Club = "B" };
+        Assert.Equal(new[] { "transfer: A→B" }, Engine.Changes(before, moved, Money, Date));
+        var released = new MainWindow.ScoutSnapshot { Ca = 120, Pa = 150, Value = 5_000_000, Club = "" };
+        Assert.Equal(new[] { "serbest kaldı (A)" }, Engine.Changes(before, released, Money, Date));
+        Assert.Empty(Engine.Changes(before, before, Money, Date));
+    }
 }
 
