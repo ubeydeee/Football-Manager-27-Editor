@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -137,6 +138,19 @@ public sealed partial class MainWindow
 
             BuildGrid();
             grid.SelectionChanged += (_, _) => ShowDetail(grid.SelectedItem as ScoutRow);
+            // Copy names to paste into FM's search: Ctrl+C, double-click or the right-click menu.
+            grid.KeyDown += async (_, e) =>
+            {
+                if (e.Key != Key.C || !Shortcuts.Only(e.KeyModifiers)) return;
+                e.Handled = true;
+                await CopyNamesAsync(SelectedRows());
+            };
+            grid.DoubleTapped += async (_, _) => { if (grid.SelectedItem is ScoutRow row) await CopyNamesAsync([row]); };
+            var copyName = new MenuItem { Header = Shortcuts.Label("İsmi kopyala (Ctrl+C)") };
+            copyName.Click += async (_, _) => await CopyNamesAsync(SelectedRows());
+            var copyAll = new MenuItem { Header = "Listedeki tüm isimleri kopyala" };
+            copyAll.Click += async (_, _) => await CopyNamesAsync(rows);
+            grid.ContextMenu = new ContextMenu { Items = { copyName, copyAll } };
 
             var connect = ActionButton("Oyuna bağlan / Yenile", ConnectAsync);
             var export = ActionButton("CSV'ye aktar", ExportAsync);
@@ -211,6 +225,23 @@ public sealed partial class MainWindow
                 finally { button.IsEnabled = true; }
             };
             return button;
+        }
+
+        List<ScoutRow> SelectedRows() => grid.SelectedItems.OfType<ScoutRow>().ToList();
+
+        /// <summary>Puts the players' names on the clipboard, one per line, to paste into the game's search box.</summary>
+        async Task CopyNamesAsync(IReadOnlyList<ScoutRow> picked)
+        {
+            if (picked.Count == 0) { status.Text = "Önce listeden oyuncu seç."; return; }
+            if (Clipboard is not { } clipboard) { status.Text = "Pano kullanılamıyor."; return; }
+            try
+            {
+                await clipboard.SetTextAsync(string.Join(Environment.NewLine, picked.Select(r => r.Player.DisplayName)));
+                status.Text = picked.Count == 1
+                    ? $"\"{picked[0].Player.DisplayName}\" kopyalandı; oyunda arama kutusuna Ctrl+V ile yapıştır."
+                    : $"{picked.Count} oyuncunun adı alt alta kopyalandı.";
+            }
+            catch (Exception ex) { status.Text = "Kopyalanamadı: " + UserMessage.For(ex); }
         }
 
         void FillRoles()
@@ -630,6 +661,8 @@ public sealed partial class MainWindow
             ToolTip.SetTip(similar, "Bu oyuncunun özellik profiline en çok benzeyenleri, soldaki filtrelerle (yaş, değer, sözleşme…) arar. Ara düğmesi normal aramaya döner.");
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 4) };
             toggle.Margin = new Thickness(0);
+            var copy = ActionButton("İsmi kopyala", () => CopyNamesAsync([row]));
+            actions.Children.Add(copy);
             actions.Children.Add(toggle);
             actions.Children.Add(similar);
             detail.Children.Add(actions);
