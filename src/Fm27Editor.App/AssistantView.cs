@@ -25,11 +25,17 @@ public sealed partial class MainWindow
         public override string ToString() => Name;
     }
 
-    sealed record SquadPlayer(PlayerRecord Player, string? Injury)
+    // Condition and sharpness in percent, jadedness as the game stores it (-500…1000), morale 1-20; null when unreadable.
+    sealed record SquadPlayer(PlayerRecord Player, string? Injury, int? Condition = null, int? Sharpness = null, int? Jaded = null, int? Morale = null)
     {
+        public bool Tired => Condition is < TiredCondition || Jaded is >= JadedLimit;
         public override string ToString() =>
-            $"{Player.DisplayName}  ·  CA {Player.CurrentAbility}  ·  {Player.PositionSummary}{(Injury is null ? "" : $"  ·  SAKAT ({Injury})")}";
+            $"{Player.DisplayName}  ·  CA {Player.CurrentAbility}  ·  {Player.PositionSummary}" +
+            (Condition is { } c ? $"  ·  kond. %{c}" : "") + (Injury is null ? "" : $"  ·  SAKAT ({Injury})") + (Tired && Injury is null ? "  ·  YORGUN" : "");
     }
+
+    const int TiredCondition = 85, JadedLimit = 500, LowSharpness = 70, LowMorale = 8;
+    static bool skipTiredInAuto = true;
 
     sealed record Squad(List<(PlayerRecord Player, PlayerPosition Position)> Eleven, List<SquadPlayer> All);
 
@@ -114,7 +120,9 @@ public sealed partial class MainWindow
                 }
             }
             catch (Exception) { }
-            result.Add(new SquadPlayer(p, injury));
+            int? Percent(PlayerField f) { try { return session.PlayerFields.Read(p, f) is { } v ? (int)(v / 100) : null; } catch (Exception) { return null; } }
+            int? Raw(PlayerField f) { try { return session.PlayerFields.Read(p, f) is { } v ? (int)v : null; } catch (Exception) { return null; } }
+            result.Add(new SquadPlayer(p, injury, Percent(PlayerField.Condition), Percent(PlayerField.MatchSharpness), Raw(PlayerField.Jadedness), Raw(PlayerField.Morale)));
         }
         return result.OrderByDescending(x => x.Player.CurrentAbility).ToList();
     }
@@ -126,8 +134,9 @@ public sealed partial class MainWindow
         var eleven = new List<SquadPlayer?>();
         foreach (var slot in formation.Slots)
         {
-            var pick = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (slot == GK) == (BestPosition(x.Player) == GK))
-                .OrderByDescending(x => SlotScore(x.Player, slot)).FirstOrDefault();
+            var options = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (slot == GK) == (BestPosition(x.Player) == GK)).ToList();
+            var fresh = skipTiredInAuto ? options.Where(x => !x.Tired).ToList() : options;
+            var pick = (fresh.Count > 0 ? fresh : options).OrderByDescending(x => SlotScore(x.Player, slot)).FirstOrDefault();
             if (pick is not null) used.Add(pick.Player.Id!.Value);
             eleven.Add(pick);
         }
@@ -868,6 +877,48 @@ public sealed partial class MainWindow
         return new FormationPlan(formation, eleven.Select((x, i) => (x, formation.Slots[i])).ToList(), fit + bonus, fit, reasons);
     }
 
+    /// <summary>Who to rest, who needs minutes and who replaces the tired starters.</summary>
+    static (List<string> Mine, List<string> Theirs) Rotation(Squad mine, Squad theirs)
+    {
+        var lines = new List<string>();
+        SquadPlayer? Info(Squad sq, PlayerRecord p) => sq.All.FirstOrDefault(x => x.Player.Id == p.Id);
+        var inEleven = mine.Eleven.Select(x => x.Player.Id).ToHashSet();
+        foreach (var (p, slot) in mine.Eleven)
+        {
+            if (Info(mine, p) is not { } sp) continue;
+            var problems = new List<string>();
+            if (sp.Condition is < TiredCondition) problems.Add($"kondisyon %{sp.Condition}");
+            if (sp.Jaded is >= JadedLimit) problems.Add("sezon yorgunluğu var (dinlenmeye ihtiyacı)");
+            if (sp.Sharpness is < LowSharpness) problems.Add($"maç formu %{sp.Sharpness}");
+            if (sp.Morale is <= LowMorale) problems.Add($"morali düşük ({sp.Morale}/20)");
+            if (problems.Count == 0) continue;
+            var sub = mine.All.Where(x => x.Injury is null && !x.Tired && !inEleven.Contains(x.Player.Id) && Familiarity(x.Player, slot) >= 13)
+                .OrderByDescending(x => SlotScore(x.Player, slot)).FirstOrDefault();
+            bool rest = sp.Tired;
+            string advice = rest
+                ? sub is null ? "yerine uygun dinç oyuncu yok, oynatırsan erken değiştir" : $"dinlendir, yerine {sub.Player.DisplayName} (CA {sub.Player.CurrentAbility}, kond. %{sub.Condition?.ToString() ?? "?"})"
+                : "oynayabilir; formu ve morali için maç iyi gelir";
+            lines.Add($"{PositionTr(slot)}: {p.DisplayName} · {string.Join(", ", problems)} → {advice}");
+        }
+        var needMinutes = mine.All.Where(x => x.Injury is null && !inEleven.Contains(x.Player.Id) && x.Sharpness is < LowSharpness && x.Condition is >= 95)
+            .OrderByDescending(x => x.Player.CurrentAbility).Take(6).ToList();
+        if (needMinutes.Count > 0)
+            lines.Add("Maça ihtiyacı olanlar (yedekten sok ya da kupa maçında oynat): " +
+                      string.Join(", ", needMinutes.Select(x => $"{x.Player.DisplayName} (form %{x.Sharpness})")));
+        var lowMorale = mine.All.Where(x => x.Morale is <= LowMorale && !inEleven.Contains(x.Player.Id)).Select(x => $"{x.Player.DisplayName} ({x.Morale}/20)").ToList();
+        if (lowMorale.Count > 0) lines.Add("Morali düşük yedekler (birebir konuşma iyi gelebilir): " + string.Join(", ", lowMorale));
+        if (lines.Count == 0) lines.Add("İlk 11'de yorgun, formsuz ya da morali düşük oyuncu yok.");
+
+        var theirLines = new List<string>();
+        foreach (var (p, slot) in theirs.Eleven)
+            if (Info(theirs, p) is { Tired: true } sp)
+                theirLines.Add($"{PositionTr(slot)}: {p.DisplayName} yorgun (kond. %{sp.Condition?.ToString() ?? "?"}) · oynamayabilir ya da erken düşer; o bölgeye yüklen");
+        var theirOut = theirs.All.Where(x => x.Injury is null && x.Tired && theirs.Eleven.All(e => e.Player.Id != x.Player.Id))
+            .OrderByDescending(x => x.Player.CurrentAbility).Take(3).Select(x => x.Player.DisplayName).ToList();
+        if (theirOut.Count > 0) theirLines.Add("Rakibin yorgun olduğu için ilk 11'e alınmayan önemli oyuncuları: " + string.Join(", ", theirOut));
+        return (lines, theirLines);
+    }
+
     void ShowAssistant()
     {
         if (backend.Data is not { } data) { FocusSay("Önce Load Game ile kariyeri yükle."); return; }
@@ -1205,6 +1256,9 @@ public sealed partial class MainWindow
             }
             report.Children.Add(DevCard("Eşleşmeler (bizim oyuncu – karşısındaki rakip)", matchups.Count == 0 ? DevText("-", 13) : matchPanel));
 
+            var (rotMine, rotTheirs) = Rotation(my, their);
+            AddCard("Rotasyon ve kondisyon", rotMine, UiKit.TextPrimary, "-");
+            if (rotTheirs.Count > 0) AddCard("Rakibin yorgun oyuncuları", rotTheirs, DevGreen, "-");
             AddCard("Kadro önerisi", SquadAdvice(my, their), UiKit.TextPrimary, "-");
             AddCard("Duran top planı", SetPiecePlan(my, their), UiKit.TextSecondary, "-");
 
@@ -1278,6 +1332,9 @@ public sealed partial class MainWindow
         leftPanel.Children.Add(recent);
         leftPanel.Children.Add(FocusRow(FocusLabel("Rakip dizilişi"), theirFormation));
         leftPanel.Children.Add(note);
+        var skipTired = new CheckBox { Content = $"Yorgunları (kond. %{TiredCondition} altı) ilk 11'e önerme", IsChecked = skipTiredInAuto };
+        skipTired.IsCheckedChanged += (_, _) => { skipTiredInAuto = skipTired.IsChecked == true; LoadLineups(); };
+        leftPanel.Children.Add(skipTired);
         leftPanel.Children.Add(analyze);
         leftPanel.Children.Add(DevText("İlk 11'ler sağda; istediğin oyuncuyu değiştirip yeniden analiz et. Sakatlar otomatik çıkarılır.", 11.5, UiKit.TextMuted));
 
