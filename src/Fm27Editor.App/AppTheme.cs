@@ -48,7 +48,26 @@ public static class AppTheme
     }
 
     /// <summary>What a dark-theme colour looks like in <paramref name="mode"/>.</summary>
-    public static Color Resolve(Color dark, ThemeMode mode) => mode == ThemeMode.Dark ? dark : LightPalette.Map(dark);
+    public static Color Resolve(Color dark, ThemeMode mode) => mode == ThemeMode.Dark ? BlueAccent(dark) : LightPalette.Map(dark);
+
+    /// <summary>
+    /// The dark look uses a blue accent: every violet or purple colour (hue 250-300) is turned to the same lightness and
+    /// saturation in blue, so accents, tints and highlights written as purple keep their role.
+    /// </summary>
+    static Color BlueAccent(Color c)
+    {
+        double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), delta = max - min;
+        if (delta < 0.08) return c;
+        double h = max == r ? 60 * (((g - b) / delta) % 6) : max == g ? 60 * ((b - r) / delta + 2) : 60 * ((r - g) / delta + 4);
+        if (h < 0) h += 360;
+        if (h < 250 || h > 300) return c;
+        double l = (max + min) / 2, sat = delta / (1 - Math.Abs(2 * l - 1));
+        double nh = 217, cc = (1 - Math.Abs(2 * l - 1)) * sat, x = cc * (1 - Math.Abs(nh / 60 % 2 - 1)), m = l - cc / 2;
+        (double rr, double gg, double bb) = nh < 240 ? (0d, x, cc) : (x, 0d, cc);
+        byte B(double v) => (byte)Math.Clamp(Math.Round((v + m) * 255), 0, 255);
+        return Color.FromArgb(c.A, B(rr), B(gg), B(bb));
+    }
 
     public static void Toggle() => Set(Mode == ThemeMode.Dark ? ThemeMode.Light : ThemeMode.Dark);
 

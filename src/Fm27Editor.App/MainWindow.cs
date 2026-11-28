@@ -157,7 +157,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        Title = "Football Manager 27 Editor";
+        Title = "FM27 Gelişim Merkezi";
         Icon = new Avalonia.Controls.WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://Fm27Editor/Assets/icon.png")));
         Width = 1100;
         Height = 820;
