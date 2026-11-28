@@ -150,5 +150,36 @@ public sealed class ScoutEngineTests
         Assert.Equal(new[] { "serbest kaldı (A)" }, Engine.Changes(before, released, Money, Date));
         Assert.Empty(Engine.Changes(before, before, Money, Date));
     }
+
+    [Fact]
+    public void AgreedOrLoanedPlayersAreNeverBargains()
+    {
+        var listed = new MainWindow.ScoutContract(TransferListing.Listed, LoanListing.None, [new ContractTerm(0, 1_000_000, -1, 0)]);
+        var (agreedReasons, agreedBargain) = Engine.BargainReasons(false, 100, listed, 1_000_000, 20_000_000, 10_000_000, agreed: "Yeni sözleşme üzerinde anlaşmış");
+        Assert.False(agreedBargain);
+        Assert.Equal(new[] { "Yeni sözleşme üzerinde anlaşmış" }, agreedReasons);
+        var loaned = listed with { LoanOption = 12_000_000 };
+        var (loanReasons, loanBargain) = Engine.BargainReasons(false, 100, loaned, 1_000_000, 20_000_000, 10_000_000, onLoan: true);
+        Assert.False(loanBargain);
+        Assert.Single(loanReasons);
+        Assert.StartsWith("Kiralıkta, satın alma opsiyonu", loanReasons[0]);
+    }
+
+    [Fact]
+    public void LoanedPlayersAreHiddenByDefault()
+    {
+        var p = Player(1, new DateOnly(2000, 1, 1), 120, 130);
+        var loaned = new PlayerRecord
+        {
+            Address = 7, VtableRva = 1, Id = 7, FirstName = "Test", LastName = "7", CurrentAbility = 120, PotentialAbility = 130,
+            HomeReputation = 0, CurrentReputation = 0, WorldReputation = 0, Height = 180, DateOfBirth = new DateOnly(2000, 1, 1),
+            RawAttributes = p.RawAttributes, AttributeScale = 5, Positions = p.Positions, Personality = p.Personality,
+            PlayingTeamAddress = 0x100, ContractTeamAddress = 0x200,
+        };
+        var criteria = new MainWindow.ScoutCriteria();
+        Assert.False(Engine.Matches(loaned, criteria, Today, null, null));
+        Assert.True(Engine.Matches(loaned, criteria with { HideLoaned = false }, Today, null, null));
+        Assert.True(Engine.Matches(p, criteria, Today, null, null));
+    }
 }
 

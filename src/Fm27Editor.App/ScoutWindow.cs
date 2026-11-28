@@ -53,6 +53,8 @@ public sealed partial class MainWindow
             public bool ReleaseOnly { get; set; }
             public long MaxRelease { get; set; }
             public bool Bargains { get; set; }
+            public bool HideAgreed { get; set; } = true;
+            public bool HideLoaned { get; set; } = true;
             public bool ExcludeMine { get; set; } = true;
             public bool OnlyShortlist { get; set; }
             public List<KeyValue> Minimums { get; set; } = [];
@@ -101,6 +103,10 @@ public sealed partial class MainWindow
         readonly CheckBox releaseOnly = new() { Content = "Serbest kalma maddesi olanlar" };
         readonly NumericUpDown maxRelease = Money();
         readonly CheckBox bargainsOnly = new() { Content = "Sadece fırsat transferleri" };
+        readonly CheckBox hideAgreed = new() { Content = "Başka kulüple ya da yeni sözleşmede anlaşmışları gizle", IsChecked = true };
+        readonly CheckBox hideLoaned = new() { Content = "Kiralıkta oynayanları gizle", IsChecked = true };
+        /// <summary>Player ID to the future transfer he agreed (club and date), read at connect.</summary>
+        Dictionary<int, string> agreed = [];
         readonly CheckBox excludeMine = new() { Content = "Kendi kulübümü hariç tut", IsChecked = true };
         readonly CheckBox onlyShortlist = new() { Content = "Sadece kısa listem" };
         readonly List<(string Key, int Value)> minimums = [];
@@ -295,6 +301,8 @@ public sealed partial class MainWindow
             panel.Children.Add(Caption("Serbest kalma maddesi en fazla (0 = sınırsız)"));
             panel.Children.Add(maxRelease);
             panel.Children.Add(bargainsOnly);
+            panel.Children.Add(hideAgreed);
+            panel.Children.Add(hideLoaned);
             panel.Children.Add(excludeMine);
             panel.Children.Add(onlyShortlist);
 
@@ -374,7 +382,7 @@ public sealed partial class MainWindow
             Nation = nationBox.Text?.Trim() ?? "", Division = divisionBox.Text?.Trim() ?? "", Club = clubBox.Text?.Trim() ?? "",
             Expiry = Math.Max(0, expiryBox.SelectedIndex),
             ReleaseOnly = releaseOnly.IsChecked == true, MaxRelease = (long)(maxRelease.Value ?? 0),
-            Bargains = bargainsOnly.IsChecked == true, ExcludeMine = excludeMine.IsChecked == true, OnlyShortlist = onlyShortlist.IsChecked == true,
+            Bargains = bargainsOnly.IsChecked == true, HideAgreed = hideAgreed.IsChecked == true, HideLoaned = hideLoaned.IsChecked == true, ExcludeMine = excludeMine.IsChecked == true, OnlyShortlist = onlyShortlist.IsChecked == true,
             Minimums = minimums.Select(m => new KeyValue(m.Key, m.Value)).ToList(),
             Weights = weights.Select(w => new KeyValue(w.Key, w.Weight)).ToList(),
         };
@@ -395,7 +403,7 @@ public sealed partial class MainWindow
             nationBox.Text = s.Nation; divisionBox.Text = s.Division; clubBox.Text = s.Club;
             expiryBox.SelectedIndex = Index(s.Expiry, 4);
             releaseOnly.IsChecked = s.ReleaseOnly; maxRelease.Value = Math.Max(0, s.MaxRelease);
-            bargainsOnly.IsChecked = s.Bargains; excludeMine.IsChecked = s.ExcludeMine; onlyShortlist.IsChecked = s.OnlyShortlist;
+            bargainsOnly.IsChecked = s.Bargains; hideAgreed.IsChecked = s.HideAgreed; hideLoaned.IsChecked = s.HideLoaned; excludeMine.IsChecked = s.ExcludeMine; onlyShortlist.IsChecked = s.OnlyShortlist;
             var known = Stats.Select(x => x.Key).ToHashSet();
             minimums.Clear();
             minimums.AddRange(s.Minimums.Where(m => known.Contains(m.Key)).Select(m => (m.Key, Math.Clamp(m.Value, 1, 20))));
@@ -411,7 +419,7 @@ public sealed partial class MainWindow
             famBox.SelectedIndex = 1;
             goalBox.SelectedIndex = 1;
             minAge.Value = 15; maxAge.Value = 45; minCa.Value = 0; minPa.Value = 0; maxValue.Value = 0; maxWage.Value = 0;
-            expiryBox.SelectedIndex = 0; releaseOnly.IsChecked = false; maxRelease.Value = 0; bargainsOnly.IsChecked = false; excludeMine.IsChecked = true; onlyShortlist.IsChecked = false;
+            expiryBox.SelectedIndex = 0; releaseOnly.IsChecked = false; maxRelease.Value = 0; bargainsOnly.IsChecked = false; hideAgreed.IsChecked = true; hideLoaned.IsChecked = true; excludeMine.IsChecked = true; onlyShortlist.IsChecked = false;
             minimums.Clear(); weights.Clear();
             similarTarget = null;
             RefreshLists();
@@ -436,6 +444,8 @@ public sealed partial class MainWindow
                 ReleaseClauseOnly = releaseOnly.IsChecked == true,
                 MaxReleaseClause = (long)(maxRelease.Value ?? 0),
                 BargainsOnly = bargainsOnly.IsChecked == true,
+                HideAgreed = hideAgreed.IsChecked == true,
+                HideLoaned = hideLoaned.IsChecked == true,
                 ExcludeClub = excludeMine.IsChecked == true,
                 OnlyIds = onlyShortlist.IsChecked == true ? shortlist.ToHashSet() : null,
                 SimilarTo = similarTarget,
@@ -486,6 +496,7 @@ public sealed partial class MainWindow
             status.Text = $"{players.Count:N0} oyuncu okundu · oyun tarihi {DateSetting.Format(today)}" +
                 (clubName.Length > 0 ? $" · kulübün {clubName}" : " · menajerin kulübü bulunamadı") +
                 (loaded.Budget is { } b ? $" · kalan transfer bütçen {SaleMoney(b)}" : "");
+            agreed = ReadAgreedMoves();
             int changed = TrackShortlist();
             string loadedText = status.Text;
             await SearchAsync();
@@ -505,11 +516,11 @@ public sealed partial class MainWindow
             var list = shortlist.ToHashSet();
             var date = today;
             var reader = session?.Contracts;
-            Func<PlayerRecord, ScoutContract?>? contracts = reader is null ? null : (Func<PlayerRecord, ScoutContract?>)(p =>
-                reader.Read(p) is { } d ? new ScoutContract(d.Transfer, d.Loan, d.Terms) : null);
+            Func<PlayerRecord, ScoutContract?>? contracts = reader is null ? null : (Func<PlayerRecord, ScoutContract?>)ReadContract;
+            var moves = agreed;
             bool slow = criteria.ReleaseClauseOnly || criteria.MaxReleaseClause > 0 || criteria.BargainsOnly;
             status.Text = slow ? "Aranıyor; sözleşmeler oyundan okunuyor, biraz sürebilir…" : "Aranıyor…";
-            var result = await Task.Run(() => ScoutEngine.Run(all, criteria, date, mineAddress, gender, list, contracts, cts.Token), cts.Token);
+            var result = await Task.Run(() => ScoutEngine.Run(all, criteria, date, mineAddress, gender, list, contracts, moves, cts.Token), cts.Token);
             if (cts.IsCancellationRequested) return;
             rows = result.Rows.ToList();
             foreach (var row in rows) row.Changes = row.Player.Id is { } rid && changes.TryGetValue(rid, out var text) ? text : "";
@@ -586,7 +597,9 @@ public sealed partial class MainWindow
                     detail.Children.Add(Line($"{ScoutEngine.ReleaseClauseName(term.Type)}{(term.Value > 0 ? ": " + SaleMoney(term.Value) : "")}", DevPurple));
             }
             else if (p.Club is not null) detail.Children.Add(Line("Sözleşme maddeleri okunamadı.", UiKit.TextMuted));
-            foreach (var reason in row.Bargains) detail.Children.Add(Line("Fırsat: " + reason, Good));
+            if (row.Agreed.Length > 0) detail.Children.Add(Line(row.Agreed, Bad));
+            if (row.OnLoan) detail.Children.Add(Line(row.Contract?.LoanOption is { } option ? $"Kiralıkta oynuyor; satın alma opsiyonu {SaleMoney(option)}" : "Kiralıkta oynuyor", Bad));
+            if (row.Agreed.Length == 0 && !row.OnLoan) foreach (var reason in row.Bargains) detail.Children.Add(Line("Fırsat: " + reason, Good));
             try { detail.Children.Add(Line("Kişilik: " + ScoutingMetrics.Personality(p).Name)); } catch (Exception) { }
             detail.Children.Add(new TextBlock
             {
@@ -733,8 +746,32 @@ public sealed partial class MainWindow
         ScoutContract? ReadContract(PlayerRecord p)
         {
             if (session is not { } s || p.Club is null || p.Contract is null) return null;
-            try { return s.Contracts.Read(p) is { } d ? new ScoutContract(d.Transfer, d.Loan, d.Terms) : null; }
+            ScoutContract? contract;
+            try { contract = s.Contracts.Read(p) is { } d ? new ScoutContract(d.Transfer, d.Loan, d.Terms) : null; }
             catch (Exception) { return null; }
+            if (contract is null || !OnLoan(p)) return contract;
+            try
+            {
+                // The game stores -1 for "no option to buy".
+                var loan = s.ReadCurrentLoan(p);
+                return loan is { Status: CurrentLoanStatus.Present, Amounts.AgreedPrice: > 0 } ? contract with { LoanOption = loan.Amounts!.AgreedPrice } : contract;
+            }
+            catch (Exception) { return contract; }
+        }
+
+        /// <summary>Every pending future transfer of the save, as "club ile anlaştı, date tarihinde gidecek"; empty when the game build cannot read them.</summary>
+        Dictionary<int, string> ReadAgreedMoves()
+        {
+            var result = new Dictionary<int, string>();
+            if (session is not { } s) return result;
+            try
+            {
+                foreach (var (p, transfer) in s.FutureTransfers.ReadAll(players))
+                    if (p.Id is { } id)
+                        result[id] = $"{(string.IsNullOrWhiteSpace(transfer.Offer.To) ? "Başka kulüple" : transfer.Offer.To + " ile")} anlaştı, {DateSetting.Format(transfer.Date)} tarihinde gidecek";
+            }
+            catch (Exception) { }
+            return result;
         }
 
         long? ValueOf(PlayerRecord p) => SaleValue(p, players).Value;

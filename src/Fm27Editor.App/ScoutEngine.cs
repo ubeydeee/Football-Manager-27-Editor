@@ -27,6 +27,10 @@ public sealed partial class MainWindow
         public bool ReleaseClauseOnly { get; init; }
         public long MaxReleaseClause { get; init; }
         public bool BargainsOnly { get; init; }
+        /// <summary>Hide players who agreed a move or a new contract that has not started yet.</summary>
+        public bool HideAgreed { get; init; } = true;
+        /// <summary>Hide players out on loan: their club cannot sell them now and an option to buy may belong to the borrower.</summary>
+        public bool HideLoaned { get; init; } = true;
         public bool ExcludeClub { get; init; } = true;
         public string Nation { get; init; } = "";
         public string Division { get; init; } = "";
@@ -55,6 +59,8 @@ public sealed partial class MainWindow
     /// <summary>The parts of a contract the scout uses: transfer and loan listing and the clauses.</summary>
     internal sealed record ScoutContract(TransferListing? Transfer, LoanListing? Loan, IReadOnlyList<ContractTerm> Terms)
     {
+        /// <summary>For a player out on loan: the agreed fee of the option to buy; null when there is none or it cannot be read.</summary>
+        public long? LoanOption { get; init; }
         /// <summary>The Minimum Fee Release Clause; null when the contract has none.</summary>
         public long? ReleaseFee => Terms.FirstOrDefault(t => t.Type == 0 && t.Value > 0)?.Value;
         public IEnumerable<ContractTerm> ReleaseClauses => Terms.Where(t => ScoutEngine.ReleaseClauseName(t.Type) is not null);
@@ -80,6 +86,9 @@ public sealed partial class MainWindow
         public List<string> Bargains { get; } = [];
         public double? VsSquad { get; set; }
         public double? Similarity { get; set; }
+        public bool OnLoan { get; init; }
+        /// <summary>The move or new contract the player already agreed, in Turkish; empty when none.</summary>
+        public string Agreed { get; init; } = "";
         public bool Shortlisted { get; set; }
         public string Changes { get; set; } = "";
         public string BargainText => string.Join(" · ", Bargains);
@@ -226,9 +235,17 @@ public sealed partial class MainWindow
         /// Why a player is a bargain, in Turkish: free, pre-contract, transfer listed, a release clause below his value,
         /// an asking price under 70% of similar players'. Loan listing is shown too but is not counted as a bargain.
         /// </summary>
-        public static (List<string> Reasons, bool Bargain) BargainReasons(bool free, int? daysLeft, ScoutContract? contract, long? askingPrice, long? similarMedian, long? value)
+        public static (List<string> Reasons, bool Bargain) BargainReasons(bool free, int? daysLeft, ScoutContract? contract, long? askingPrice, long? similarMedian, long? value,
+            bool onLoan = false, string agreed = "")
         {
             var reasons = new List<string>();
+            // Someone who already agreed a move or a new contract, or is out on loan, is not available: say why and count no bargain.
+            if (agreed.Length > 0 || onLoan)
+            {
+                if (agreed.Length > 0) reasons.Add(agreed);
+                if (onLoan) reasons.Add(contract?.LoanOption is { } option ? $"Kiralıkta, satın alma opsiyonu {SaleMoney(option)}" : "Kiralıkta oynuyor");
+                return (reasons, false);
+            }
             if (free) reasons.Add("Serbest oyuncu");
             else if (daysLeft is { } d && d >= 0 && d <= PreContractDays) reasons.Add($"Ön sözleşme: sözleşmesi {d} gün sonra bitiyor");
             if (contract?.Transfer is TransferListing.Listed) reasons.Add("Satış listesinde");
@@ -251,6 +268,7 @@ public sealed partial class MainWindow
             if (c.OnlyIds is { } ids && !ids.Contains(p.Id.Value)) return false;
             if (gender is { } g && g != Gender.Unknown && p.Gender != g) return false;
             if (c.ExcludeClub && myClub is { } mine && p.Club?.Address == mine) return false;
+            if (c.HideLoaned && OnLoan(p)) return false;
             if (c.SimilarTo is { } target)
             {
                 if (p.Id == target.Id) return false;
@@ -308,8 +326,13 @@ public sealed partial class MainWindow
             else if (median is not null) { row.Value = median; row.ValueSource = $"oyunda değer yok; benzer {count} oyuncunun oyundaki değerlerinin ortası"; }
             else { row.Value = null; row.ValueSource = "oyunda değer yok ve yeterince benzer oyuncu bulunamadı"; }
             if (free) row.ValueSource = "serbest oyuncu";
-            row.Price = Price(free, row.Value, row.Contract?.ReleaseFee);
-            var (reasons, _) = BargainReasons(free, row.DaysLeft, row.Contract, p.DisplayAskingPrice, median, row.Value);
+            if (row.OnLoan && row.Contract?.LoanOption is { } option && (row.Value is not { } v || v < option))
+            {
+                row.Value = option;
+                row.ValueSource = "kiralık; değer yerine satın alma opsiyonu";
+            }
+            row.Price = Price(free, row.Value, row.OnLoan ? null : row.Contract?.ReleaseFee);
+            var (reasons, _) = BargainReasons(free, row.DaysLeft, row.Contract, p.DisplayAskingPrice, median, row.Value, row.OnLoan, row.Agreed);
             row.Bargains.Clear();
             row.Bargains.AddRange(reasons);
             row.ValueScore = ValueScore(row.Price, free, c.MaxValue);
@@ -317,7 +340,7 @@ public sealed partial class MainWindow
         }
 
         static bool IsBargain(ScoutRow row) =>
-            BargainReasons(row.Player.Club is null, row.DaysLeft, row.Contract, row.Player.DisplayAskingPrice, row.SimilarMedian, row.Value).Bargain;
+            BargainReasons(row.Player.Club is null, row.DaysLeft, row.Contract, row.Player.DisplayAskingPrice, row.SimilarMedian, row.Value, row.OnLoan, row.Agreed).Bargain;
 
         static bool PassesPriceFilters(ScoutRow row, ScoutCriteria c)
         {
@@ -333,9 +356,12 @@ public sealed partial class MainWindow
         /// <paramref name="contracts"/>: for every match when a clause or bargain filter needs them, otherwise only for the best rows.
         /// </summary>
         public static ScoutResult Run(IReadOnlyList<PlayerRecord> all, ScoutCriteria c, DateOnly today, ulong? myClub, Gender? gender,
-            IReadOnlySet<int> shortlist, Func<PlayerRecord, ScoutContract?>? contracts, CancellationToken ct)
+            IReadOnlySet<int> shortlist, Func<PlayerRecord, ScoutContract?>? contracts, IReadOnlyDictionary<int, string> agreed, CancellationToken ct)
         {
-            var matched = all.Where(p => Matches(p, c, today, myClub, gender)).GroupBy(p => p.Id).Select(g => g.First()).ToList();
+            string AgreedText(PlayerRecord p) =>
+                agreed.TryGetValue(p.Id!.Value, out var move) ? move : p.PendingContractAddress != 0 ? "Yeni sözleşme üzerinde anlaşmış" : "";
+            var matched = all.Where(p => Matches(p, c, today, myClub, gender)).GroupBy(p => p.Id).Select(g => g.First())
+                .Where(p => !c.HideAgreed || AgreedText(p).Length == 0).ToList();
             ct.ThrowIfCancellationRequested();
             var index = new PriceIndex(all);
             var scored = matched.AsParallel().WithCancellation(ct).Select(p =>
@@ -345,6 +371,8 @@ public sealed partial class MainWindow
                     Age = p.AgeOn(today),
                     DaysLeft = p.Contract?.Expires is { } e ? e.DayNumber - today.DayNumber : null,
                     Shortlisted = shortlist.Contains(p.Id!.Value),
+                    OnLoan = OnLoan(p),
+                    Agreed = AgreedText(p),
                 };
                 row.Fit = Fit(p, c);
                 if (c.SimilarTo is not null) row.Similarity = row.Fit;
