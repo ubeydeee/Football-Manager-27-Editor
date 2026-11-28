@@ -51,6 +51,14 @@ public sealed partial class MainWindow
         new("3-4-3", [GK, DC, DC, DC, ML, MC, MC, MR, AML, ST, AMR]),
         new("5-3-2", [GK, WBL, DC, DC, DC, WBR, MC, DM, MC, ST, ST]),
         new("5-4-1", [GK, WBL, DC, DC, DC, WBR, ML, MC, MC, MR, ST]),
+        new("3-2-4-1", [GK, DC, DC, DC, DM, DM, AML, AMC, AMC, AMR, ST]),
+        new("3-4-2-1", [GK, DC, DC, DC, WBL, MC, MC, WBR, AMC, AMC, ST]),
+        new("3-4-1-2", [GK, DC, DC, DC, WBL, MC, MC, WBR, AMC, ST, ST]),
+        new("3-1-4-2", [GK, DC, DC, DC, DM, WBL, MC, MC, WBR, ST, ST]),
+        new("4-2-2-2", [GK, DL, DC, DC, DR, DM, DM, AML, AMR, ST, ST]),
+        new("4-3-2-1", [GK, DL, DC, DC, DR, MC, DM, MC, AMC, AMC, ST]),
+        new("4-2-4", [GK, DL, DC, DC, DR, MC, MC, AML, ST, ST, AMR]),
+        new("5-2-3", [GK, WBL, DC, DC, DC, WBR, MC, MC, AML, ST, AMR]),
     ];
 
     // Who usually faces a player in this slot, best match first (the opponent's left is our right).
@@ -470,11 +478,20 @@ public sealed partial class MainWindow
             for (int i = 0; i < formation.Slots.Length; i++)
             {
                 var slot = formation.Slots[i];
-                var box = new ComboBox { ItemsSource = squad, SelectedItem = auto[i], Width = 380, MaxDropDownHeight = 420, FontSize = 12 };
+                var box = new ComboBox { ItemsSource = squad, SelectedItem = auto[i], Width = 360, MaxDropDownHeight = 420, FontSize = 12 };
                 boxes.Add(box); slots.Add(slot);
-                var label = DevText(PositionTr(slot), 12, UiKit.TextMuted);
-                label.Width = 120;
-                panel.Children.Add(FocusRow(label, box));
+                var positionBox = new ComboBox
+                {
+                    ItemsSource = Enum.GetValues<PlayerPosition>().Select(PositionTr).ToList(),
+                    SelectedIndex = (int)slot, Width = 150, FontSize = 12, MaxDropDownHeight = 420,
+                };
+                ToolTip.SetTip(positionBox, "Bu oyuncunun oynadığı mevki; dizilişi elle düzeltmek için değiştir.");
+                int index = i;
+                positionBox.SelectionChanged += (_, _) =>
+                {
+                    if (positionBox.SelectedIndex >= 0) slots[index] = (PlayerPosition)positionBox.SelectedIndex;
+                };
+                panel.Children.Add(FocusRow(positionBox, box));
             }
             return panel;
         }
