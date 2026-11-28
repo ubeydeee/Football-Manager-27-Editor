@@ -421,19 +421,19 @@ public sealed partial class MainWindow
             detail.Children.Add(Line($"Değer {(row.Value is { } v ? SaleMoney(v) : "?")} · {contract}"));
             if (row.ValueSource.Length > 0) detail.Children.Add(Line("Değer: " + row.ValueSource, UiKit.TextMuted));
             if (row.Price is { } price && price != row.Value) detail.Children.Add(Line($"Ödenecek tahmini bedel: {SaleMoney(price)}", Good));
-            if (row.Contract is { } contract)
+            if (row.Contract is { } terms)
             {
-                string transfer = contract.Transfer switch
+                string transfer = terms.Transfer switch
                 {
                     TransferListing.Listed => "satış listesinde", TransferListing.ByRequest => "kendi isteğiyle satış listesinde",
                     TransferListing.NotForSale => "satılık değil", TransferListing.None => "listede değil", _ => "bilinmiyor",
                 };
-                string loan = contract.Loan switch
+                string loan = terms.Loan switch
                 {
                     LoanListing.Listed => "kiralık listesinde", LoanListing.NotForLoan => "kiralık verilmez", LoanListing.None => "listede değil", _ => "bilinmiyor",
                 };
                 detail.Children.Add(Line($"Transfer: {transfer} · Kiralık: {loan}"));
-                var clauses = contract.ReleaseClauses.ToList();
+                var clauses = terms.ReleaseClauses.ToList();
                 if (clauses.Count == 0) detail.Children.Add(Line("Sözleşmesinde serbest kalma maddesi yok.", UiKit.TextMuted));
                 foreach (var term in clauses)
                     detail.Children.Add(Line($"{ScoutEngine.ReleaseClauseName(term.Type)}{(term.Value > 0 ? ": " + SaleMoney(term.Value) : "")}", DevPurple));
