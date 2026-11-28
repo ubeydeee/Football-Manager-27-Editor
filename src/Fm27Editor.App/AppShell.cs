@@ -390,6 +390,10 @@ public sealed partial class MainWindow
         ToolTip.SetTip(loans, "Oyuncularını ilk 11 oynayacakları, tesisi iyi kulüplere kirala");
         loans.Click += (_, _) => ShowLoanCenter();
         right.Children.Add(loans);
+        var desk = new Button { Content = "Menajer Masası", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
+        ToolTip.SetTip(desk, "Brifing, kadro derinliği, transfer hedefi, kiralıktakiler ve altyapı radarı");
+        desk.Click += (_, _) => ShowManagerDesk();
+        right.Children.Add(desk);
         right.Children.Add(github);
         right.Children.Add(loadGame);
 

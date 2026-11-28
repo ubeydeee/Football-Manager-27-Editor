@@ -53,20 +53,26 @@ public sealed partial class MainWindow
             if (player is null || player.Id != record.Id) continue;
             int? age = today is { } t ? player.AgeOn(t) : player.Age;
             if (age is null || age > settings.AutoYouthMaxAge || player.PotentialAbility < settings.AutoYouthMinPa) continue;
-            int room = player.PotentialAbility - player.CurrentAbility;
-            if (room <= 0) continue;
-            var role = RoleChoicesFor(player).FirstOrDefault(c => c.Role.Phase == PossessionPhase.InPossession);
-            if (role is null) continue;
-            var steps = BuildRolePlan(player, role, room, Project(player, [], 0));
-            if (steps.Count == 0) continue;
-            var plan = PlanOf(player.Id!.Value, player.DisplayName);
-            plan.Steps = steps;
-            plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = "";
-            plan.Speed = settings.AutoYouthSpeed;
-            await FocusStartAsync(player);
-            done++;
+            if (await FocusRolePlanAsync(player, settings.AutoYouthSpeed)) done++;
         }
         if (done > 0) FocusSay($"Otomatik genç planı: {done} oyuncuya rolüne göre plan kuruldu ve başlatıldı.");
+    }
+
+    /// <summary>Sets up a plan by the player's best in-possession role up to his PA and starts it; false when no plan fits.</summary>
+    async Task<bool> FocusRolePlanAsync(PlayerRecord player, string speed)
+    {
+        int room = player.PotentialAbility - player.CurrentAbility;
+        if (room <= 0 || player.Id is not { } id) return false;
+        var role = RoleChoicesFor(player).FirstOrDefault(c => c.Role.Phase == PossessionPhase.InPossession);
+        if (role is null) return false;
+        var steps = BuildRolePlan(player, role, room, Project(player, [], 0));
+        if (steps.Count == 0) return false;
+        var plan = PlanOf(id, player.DisplayName);
+        plan.Steps = steps;
+        plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = "";
+        plan.Speed = speed;
+        await FocusStartAsync(player);
+        return true;
     }
 
     sealed record BoardRow(PlayerRecord Player, int? Age, int StartCa, int StartPa, string StartDate, FocusPlan? Plan, string? Warning)

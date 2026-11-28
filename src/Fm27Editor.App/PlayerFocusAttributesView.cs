@@ -74,6 +74,10 @@ public sealed partial class MainWindow
         public bool Traits { get; set; } = true;
         public int TraitDays { get; set; } = 45;
         public int TraitMax { get; set; } = 4;
+        public string DeskFormation { get; set; } = "4-3-3";
+        public bool BriefingOnLoad { get; set; } = true;
+        public int RadarMaxAge { get; set; } = 19;
+        public int RadarMinPa { get; set; } = 130;
     }
 
     sealed class FocusStore
@@ -84,6 +88,8 @@ public sealed partial class MainWindow
         // Squad board starting point per player: "yyyy-MM-dd|CA|PA".
         public Dictionary<int, string> Baselines { get; set; } = [];
         public List<string> RecentOpponents { get; set; } = [];
+        // Young players already shown on the youth radar, so new arrivals stand out.
+        public List<int> SeenYouth { get; set; } = [];
     }
 
     sealed class FocusShare
@@ -384,6 +390,7 @@ public sealed partial class MainWindow
                 focusRunning.Clear();
                 _ = FocusResumeAsync(data);
                 DevCenterAfterLoad();
+                DeskAfterLoad();
                 return;
             }
             bool changed = false;
