@@ -78,6 +78,9 @@ public sealed partial class MainWindow
         string? storeError;
         readonly Dictionary<int, string> changes = [];
         PlayerRecord? similarTarget;
+        readonly Control filterPanel;
+        Window? filterDialog;
+        readonly TextBlock filterSummary = new() { Foreground = UiKit.TextMuted, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         readonly ComboBox savedBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "Kayıtlı arama seç" };
         readonly TextBox saveName = Input("Arama adı");
         CancellationTokenSource? searchCts;
@@ -152,10 +155,14 @@ public sealed partial class MainWindow
             copyAll.Click += async (_, _) => await CopyNamesAsync(rows);
             grid.ContextMenu = new ContextMenu { Items = { copyName, copyAll } };
 
+            filterPanel = BuildFilters();
+            var openFilters = ActionButton(Shortcuts.Label("Filtreler (Ctrl+F)"), OpenFiltersAsync);
+            openFilters.Classes.Add("accent");
             var connect = ActionButton("Oyuna bağlan / Yenile", ConnectAsync);
             var export = ActionButton("CSV'ye aktar", ExportAsync);
             var top = new DockPanel { Margin = new Thickness(12, 10, 12, 6), LastChildFill = true };
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            buttons.Children.Add(openFilters);
             buttons.Children.Add(connect);
             buttons.Children.Add(export);
             DockPanel.SetDock(buttons, Dock.Right);
@@ -165,21 +172,28 @@ public sealed partial class MainWindow
             top.Children.Add(title);
             top.Children.Add(status);
 
-            var body = new Grid { ColumnDefinitions = new ColumnDefinitions("320,*,360"), Margin = new Thickness(12, 0, 12, 12) };
-            var filters = new ScrollViewer { Content = UiKit.Card("Filtreler", BuildFilters()), Margin = new Thickness(0, 0, 8, 0) };
-            Grid.SetColumn(filters, 0);
-            body.Children.Add(filters);
-            Grid.SetColumn(grid, 1);
+            var body = new Grid { ColumnDefinitions = new ColumnDefinitions("*,360"), Margin = new Thickness(12, 0, 12, 12) };
+            Grid.SetColumn(grid, 0);
             body.Children.Add(grid);
             var detailView = new ScrollViewer { Content = UiKit.Card("Oyuncu", detail), Margin = new Thickness(8, 0, 0, 0) };
-            Grid.SetColumn(detailView, 2);
+            Grid.SetColumn(detailView, 1);
             body.Children.Add(detailView);
 
+            filterSummary.Margin = new Thickness(12, 0, 12, 6);
             var root = new DockPanel();
             DockPanel.SetDock(top, Dock.Top);
             root.Children.Add(top);
+            DockPanel.SetDock(filterSummary, Dock.Top);
+            root.Children.Add(filterSummary);
             root.Children.Add(body);
             Content = root;
+            UpdateFilterSummary();
+            KeyDown += async (_, e) =>
+            {
+                if (e.Key != Key.F || !Shortcuts.Only(e.KeyModifiers)) return;
+                e.Handled = true;
+                await OpenFiltersAsync();
+            };
 
             status.Text = "Oyunda kariyerin açıkken \"Oyuna bağlan\" düğmesine bas.";
             Opened += async (_, _) =>
@@ -267,6 +281,7 @@ public sealed partial class MainWindow
                 var saved = store.Searches[savedBox.SelectedIndex];
                 Apply(saved);
                 saveName.Text = saved.Name;
+                if (filterDialog is { } dialog) { dialog.Close(true); return; }
                 similarTarget = null;
                 await SearchAsync();
             });
@@ -326,6 +341,10 @@ public sealed partial class MainWindow
             panel.Children.Add(nationBox);
             panel.Children.Add(divisionBox);
             panel.Children.Add(clubBox);
+            var left = panel;
+            panel = new StackPanel { Spacing = 2 };
+            var right = panel;
+            panel.Children.Add(ToolGrid.ToolSectionHeader("SÖZLEŞME VE DURUM", true));
             panel.Children.Add(Caption("Sözleşme bitişi"));
             panel.Children.Add(expiryBox);
             panel.Children.Add(releaseOnly);
@@ -344,15 +363,95 @@ public sealed partial class MainWindow
             panel.Children.Add(StatPicker(1, 5, 3, "Ekle", (key, value) => { weights.RemoveAll(m => m.Key == key); weights.Add((key, value)); RefreshLists(); }));
             panel.Children.Add(weightList);
 
-            var search = ActionButton("Ara", () => { similarTarget = null; return SearchAsync(); });
-            search.Classes.Add("accent");
+            var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,24,*") };
+            Grid.SetColumn(left, 0);
+            Grid.SetColumn(right, 2);
+            columns.Children.Add(left);
+            columns.Children.Add(right);
+            return columns;
+        }
+
+        /// <summary>
+        /// Opens the filters in a dialog. OK (or Enter outside a text box) runs the search; Cancel or closing puts the filters back as
+        /// they were. A saved search loaded inside the dialog counts as OK.
+        /// </summary>
+        async Task OpenFiltersAsync()
+        {
+            if (filterDialog is { } open) { open.Activate(); return; }
+            var before = Capture("");
+            var ok = new Button { Content = "Tamam", Classes = { "accent" }, MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
+            var cancel = new Button { Content = "İptal", MinWidth = 90, HorizontalContentAlignment = HorizontalAlignment.Center };
             var clear = new Button { Content = "Temizle" };
             clear.Click += (_, _) => ClearFilters();
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0) };
-            actions.Children.Add(search);
-            actions.Children.Add(clear);
-            panel.Children.Add(actions);
-            return panel;
+            var footer = new DockPanel { Margin = new Thickness(16, 10), LastChildFill = false };
+            var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            right.Children.Add(cancel);
+            right.Children.Add(ok);
+            DockPanel.SetDock(right, Dock.Right);
+            DockPanel.SetDock(clear, Dock.Left);
+            footer.Children.Add(right);
+            footer.Children.Add(clear);
+            var host = new ScrollViewer { Content = filterPanel, Padding = new Thickness(16, 12, 16, 4) };
+            var layout = new DockPanel();
+            DockPanel.SetDock(footer, Dock.Bottom);
+            layout.Children.Add(footer);
+            layout.Children.Add(host);
+            var dialog = filterDialog = new Window
+            {
+                Title = "Filtreler", Width = 760, Height = 780, MinWidth = 640, MinHeight = 420, Content = layout,
+                Background = UiKit.WindowBg, Foreground = UiKit.TextPrimary, FontSize = 13, Icon = Icon,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+            };
+            ok.Click += (_, _) => dialog.Close(true);
+            cancel.Click += (_, _) => dialog.Close(false);
+            dialog.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape) { e.Handled = true; dialog.Close(false); }
+                else if (e.Key == Key.Enter && e.Source is not TextBox) { e.Handled = true; dialog.Close(true); }
+            };
+            bool accepted;
+            try { accepted = await dialog.ShowDialog<bool>(this); }
+            finally
+            {
+                host.Content = null;
+                filterDialog = null;
+            }
+            if (!accepted)
+            {
+                Apply(before);
+                return;
+            }
+            similarTarget = null;
+            UpdateFilterSummary();
+            await SearchAsync();
+        }
+
+        /// <summary>One line of the filters in use, shown above the table while the filters are closed.</summary>
+        void UpdateFilterSummary()
+        {
+            var c = ReadCriteria();
+            var parts = new List<string>();
+            if (c.Name.Length > 0) parts.Add($"\"{c.Name}\"");
+            if (c.Position is { } pos) parts.Add(PositionTr(pos) + (c.Role is { } role ? $" · {RoleNameTr(role.Id)}" : ""));
+            parts.Add(goalBox.SelectedItem as string ?? "");
+            if (c.MinAge > 15 || c.MaxAge < 45) parts.Add($"{c.MinAge}-{c.MaxAge} yaş");
+            if (c.MinCa > 0) parts.Add($"CA ≥ {c.MinCa}");
+            if (c.MinPa > 0) parts.Add($"PA ≥ {c.MinPa}");
+            if (c.MaxValue > 0) parts.Add($"değer ≤ {SaleMoney(c.MaxValue)}");
+            if (c.MaxWage > 0) parts.Add($"maaş ≤ {SaleMoney(c.MaxWage)}");
+            if (c.Nation.Length > 0) parts.Add(c.Nation);
+            if (c.Division.Length > 0) parts.Add(c.Division);
+            if (c.Club.Length > 0) parts.Add(c.Club);
+            if (c.Expiry != ScoutExpiry.Any) parts.Add(expiryBox.SelectedItem as string ?? "");
+            if (c.ReleaseClauseOnly) parts.Add("maddesi olanlar");
+            if (c.MaxReleaseClause > 0) parts.Add($"madde ≤ {SaleMoney(c.MaxReleaseClause)}");
+            if (c.BargainsOnly) parts.Add("sadece fırsatlar");
+            if (c.Minimums.Count > 0) parts.Add($"{c.Minimums.Count} özellik sınırı");
+            if (c.Weights.Count > 0) parts.Add($"{c.Weights.Count} özel ağırlık");
+            if (c.OnlyIds is not null) parts.Add("sadece kısa liste");
+            if (!c.HideAgreed) parts.Add("anlaşmışlar dahil");
+            if (!c.HideLoaned) parts.Add("kiralıktakiler dahil");
+            filterSummary.Text = "Filtre: " + string.Join(" · ", parts.Where(x => x.Length > 0));
         }
 
         Control StatPicker(int min, int max, int value, string add, Action<string, int> onAdd)
@@ -527,6 +626,7 @@ public sealed partial class MainWindow
             status.Text = $"{players.Count:N0} oyuncu okundu · oyun tarihi {DateSetting.Format(today)}" +
                 (clubName.Length > 0 ? $" · kulübün {clubName}" : " · menajerin kulübü bulunamadı") +
                 (loaded.Budget is { } b ? $" · kalan transfer bütçen {SaleMoney(b)}" : "");
+            UpdateFilterSummary();
             agreed = ReadAgreedMoves();
             int changed = TrackShortlist();
             string loadedText = status.Text;
