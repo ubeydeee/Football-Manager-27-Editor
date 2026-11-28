@@ -1,0 +1,525 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Fm27Editor.Core.Clubs;
+using Fm27Editor.Core.Game;
+using Fm27Editor.Core.Offsets;
+using Fm27Editor.Core.Players;
+
+namespace Fm27Editor.App;
+
+public sealed partial class MainWindow
+{
+    /// <summary>
+    /// FM27 Scout: a separate, read-only window (started as Fm27Scout.exe or with --scout) that reads every player of the
+    /// loaded save and ranks them by role fit, potential and value against the user's filters. It never writes the game.
+    /// </summary>
+    internal sealed class ScoutWindow : Window
+    {
+        sealed class ScoutStore
+        {
+            public List<int> Shortlist { get; set; } = [];
+        }
+
+        static string StoreFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fm27Editor", "scout.json");
+
+        static readonly FocusStat[] Stats = FocusStats.Where(s => s.Key.StartsWith("A:") || s.Key.StartsWith("P:")).ToArray();
+        static readonly IBrush Good = UiKit.Brush("#22C55E"), Fine = UiKit.Brush("#F8FAFC"), Weak = UiKit.Brush("#94A3B8"), Bad = UiKit.Brush("#F87171");
+
+        GameSession? session;
+        IReadOnlyList<PlayerRecord> players = [];
+        DateOnly today = DateOnly.FromDateTime(DateTime.Today);
+        ulong? myClub;
+        Gender? myGender;
+        readonly HashSet<int> shortlist;
+        CancellationTokenSource? searchCts;
+        ScoutCriteria lastCriteria = new();
+        List<ScoutRow> rows = [];
+
+        readonly TextBlock status = new() { Foreground = UiKit.TextSecondary, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        readonly DataGrid grid = ToolGrid.Create();
+        readonly StackPanel detail = new() { Spacing = 6, Margin = new Thickness(12) };
+
+        readonly TextBox nameBox = Input("İsim");
+        readonly ComboBox posBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+        readonly ComboBox famBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "Doğal (18+)", "Yetkin (15+)", "Oynayabilir (10+)" }, SelectedIndex = 1 };
+        readonly ComboBox roleBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+        readonly ComboBox goalBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "Hazır oyuncu", "Dengeli", "Gelecek yıldızı" }, SelectedIndex = 1 };
+        readonly NumericUpDown minAge = Number(15, 45, 15), maxAge = Number(15, 45, 45), minCa = Number(0, 200, 0), minPa = Number(0, 200, 0);
+        readonly NumericUpDown maxValue = Money(), maxWage = Money();
+        readonly TextBox nationBox = Input("Uyruk"), divisionBox = Input("Lig"), clubBox = Input("Kulüp");
+        readonly CheckBox expiring = new() { Content = "Serbest ya da sözleşmesi 1 yıl içinde bitenler" };
+        readonly CheckBox excludeMine = new() { Content = "Kendi kulübümü hariç tut", IsChecked = true };
+        readonly CheckBox onlyShortlist = new() { Content = "Sadece kısa listem" };
+        readonly List<(string Key, int Value)> minimums = [];
+        readonly List<(string Key, int Weight)> weights = [];
+        readonly StackPanel minimumList = new() { Spacing = 2 }, weightList = new() { Spacing = 2 };
+        List<PhaseRole?> roles = [];
+
+        public ScoutWindow()
+        {
+            Title = "FM27 Scout";
+            Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://Fm27Editor/Assets/icon.png")));
+            Width = 1500;
+            Height = 880;
+            MinWidth = 1100;
+            MinHeight = 600;
+            Background = UiKit.WindowBg;
+            Foreground = UiKit.TextPrimary;
+            FontSize = 13;
+            shortlist = LoadShortlist();
+            _ = Catalog();
+
+            posBox.ItemsSource = new[] { "Hepsi" }.Concat(DeskPositions.Select(PositionTr)).ToList();
+            posBox.SelectedIndex = 0;
+            posBox.SelectionChanged += (_, _) => FillRoles();
+            FillRoles();
+
+            BuildGrid();
+            grid.SelectionChanged += (_, _) => ShowDetail(grid.SelectedItem as ScoutRow);
+
+            var connect = ActionButton("Oyuna bağlan / Yenile", ConnectAsync);
+            var export = ActionButton("CSV'ye aktar", ExportAsync);
+            var top = new DockPanel { Margin = new Thickness(12, 10, 12, 6), LastChildFill = true };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            buttons.Children.Add(connect);
+            buttons.Children.Add(export);
+            DockPanel.SetDock(buttons, Dock.Right);
+            top.Children.Add(buttons);
+            var title = new TextBlock { Text = "FM27 SCOUT", FontSize = 17, FontWeight = FontWeight.Bold, Foreground = DevPurple, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
+            DockPanel.SetDock(title, Dock.Left);
+            top.Children.Add(title);
+            top.Children.Add(status);
+
+            var body = new Grid { ColumnDefinitions = new ColumnDefinitions("320,*,360"), Margin = new Thickness(12, 0, 12, 12) };
+            var filters = new ScrollViewer { Content = UiKit.Card("Filtreler", BuildFilters()), Margin = new Thickness(0, 0, 8, 0) };
+            Grid.SetColumn(filters, 0);
+            body.Children.Add(filters);
+            Grid.SetColumn(grid, 1);
+            body.Children.Add(grid);
+            var detailView = new ScrollViewer { Content = UiKit.Card("Oyuncu", detail), Margin = new Thickness(8, 0, 0, 0) };
+            Grid.SetColumn(detailView, 2);
+            body.Children.Add(detailView);
+
+            var root = new DockPanel();
+            DockPanel.SetDock(top, Dock.Top);
+            root.Children.Add(top);
+            root.Children.Add(body);
+            Content = root;
+
+            status.Text = "Oyunda kariyerin açıkken \"Oyuna bağlan\" düğmesine bas.";
+            Opened += async (_, _) =>
+            {
+                try { await ConnectAsync(); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { status.Text = UserMessage.For(ex); }
+            };
+        }
+
+        static TextBox Input(string watermark) => new() { Watermark = watermark, HorizontalAlignment = HorizontalAlignment.Stretch };
+
+        static NumericUpDown Number(int min, int max, int value) => new()
+        {
+            Minimum = min, Maximum = max, Value = value, Increment = 1, FormatString = "0", Width = 70, ShowButtonSpinner = false,
+        };
+
+        static NumericUpDown Money() => new()
+        {
+            Minimum = 0, Maximum = 2_000_000_000, Value = 0, Increment = 100_000, FormatString = "N0", HorizontalAlignment = HorizontalAlignment.Stretch, ShowButtonSpinner = false,
+        };
+
+        static TextBlock Caption(string text) => new() { Text = text, Foreground = UiKit.TextMuted, Margin = new Thickness(0, 6, 0, 1) };
+
+        static StackPanel Pair(Control a, Control b)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            row.Children.Add(a);
+            row.Children.Add(new TextBlock { Text = "–", VerticalAlignment = VerticalAlignment.Center, Foreground = UiKit.TextMuted });
+            row.Children.Add(b);
+            return row;
+        }
+
+        Button ActionButton(string text, Func<Task> click)
+        {
+            var button = new Button { Content = text };
+            button.Click += async (_, _) =>
+            {
+                button.IsEnabled = false;
+                try { await click(); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { status.Text = UserMessage.For(ex); }
+                finally { button.IsEnabled = true; }
+            };
+            return button;
+        }
+
+        void FillRoles()
+        {
+            var position = SelectedPosition();
+            roles = [null];
+            if (position is { } p) roles.AddRange(Catalog()?.At(p, PossessionPhase.InPossession) ?? Array.Empty<PhaseRole>());
+            roleBox.ItemsSource = roles.Select(r => r is null ? "En uygun rolü" : RoleNameTr(r.Id)).ToList();
+            roleBox.SelectedIndex = 0;
+            roleBox.IsEnabled = position is not null;
+        }
+
+        PlayerPosition? SelectedPosition() => posBox.SelectedIndex > 0 ? DeskPositions[posBox.SelectedIndex - 1] : null;
+
+        Control BuildFilters()
+        {
+            var panel = new StackPanel { Spacing = 2 };
+            panel.Children.Add(Caption("Oyuncu adı"));
+            panel.Children.Add(nameBox);
+            panel.Children.Add(Caption("Mevki"));
+            panel.Children.Add(posBox);
+            panel.Children.Add(Caption("Mevkide oynama seviyesi"));
+            panel.Children.Add(famBox);
+            panel.Children.Add(Caption("Rol"));
+            panel.Children.Add(roleBox);
+            panel.Children.Add(Caption("Hedef"));
+            panel.Children.Add(goalBox);
+            panel.Children.Add(Caption("Yaş"));
+            panel.Children.Add(Pair(minAge, maxAge));
+            panel.Children.Add(Caption("En az CA · en az PA"));
+            panel.Children.Add(Pair(minCa, minPa));
+            panel.Children.Add(Caption("En fazla değer (0 = sınırsız)"));
+            panel.Children.Add(maxValue);
+            panel.Children.Add(Caption("En fazla haftalık maaş (0 = sınırsız)"));
+            panel.Children.Add(maxWage);
+            panel.Children.Add(Caption("Uyruk · lig · kulüp (adında geçen)"));
+            panel.Children.Add(nationBox);
+            panel.Children.Add(divisionBox);
+            panel.Children.Add(clubBox);
+            panel.Children.Add(expiring);
+            panel.Children.Add(excludeMine);
+            panel.Children.Add(onlyShortlist);
+
+            panel.Children.Add(ToolGrid.ToolSectionHeader("ÖZELLİK ALT SINIRLARI"));
+            panel.Children.Add(StatPicker(1, 20, 12, "Ekle", (key, value) => { minimums.RemoveAll(m => m.Key == key); minimums.Add((key, value)); RefreshLists(); }));
+            panel.Children.Add(minimumList);
+            panel.Children.Add(ToolGrid.ToolSectionHeader("ÖZEL AĞIRLIKLAR (ROLÜN YERİNE)"));
+            panel.Children.Add(StatPicker(1, 5, 3, "Ekle", (key, value) => { weights.RemoveAll(m => m.Key == key); weights.Add((key, value)); RefreshLists(); }));
+            panel.Children.Add(weightList);
+
+            var search = ActionButton("Ara", SearchAsync);
+            search.Classes.Add("accent");
+            var clear = new Button { Content = "Temizle" };
+            clear.Click += (_, _) => ClearFilters();
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0) };
+            actions.Children.Add(search);
+            actions.Children.Add(clear);
+            panel.Children.Add(actions);
+            return panel;
+        }
+
+        Control StatPicker(int min, int max, int value, string add, Action<string, int> onAdd)
+        {
+            var stat = new ComboBox { ItemsSource = Stats.Select(s => s.Name).ToList(), Width = 196, PlaceholderText = "Özellik seç" };
+            var number = Number(min, max, value);
+            number.Width = 44;
+            var button = new Button { Content = add };
+            button.Click += (_, _) =>
+            {
+                if (stat.SelectedIndex < 0) return;
+                onAdd(Stats[stat.SelectedIndex].Key, (int)(number.Value ?? value));
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            row.Children.Add(stat);
+            row.Children.Add(number);
+            row.Children.Add(button);
+            return row;
+        }
+
+        void RefreshLists()
+        {
+            void Fill<T>(StackPanel list, List<(string Key, T Value)> items, Func<string, T, string> text)
+            {
+                list.Children.Clear();
+                foreach (var (key, val) in items.ToList())
+                {
+                    var remove = new Button { Content = "Sil", Padding = new Thickness(6, 1) };
+                    remove.Click += (_, _) => { items.RemoveAll(i => i.Key == key); RefreshLists(); };
+                    var row = new DockPanel { LastChildFill = true };
+                    DockPanel.SetDock(remove, Dock.Right);
+                    row.Children.Add(remove);
+                    row.Children.Add(new TextBlock { Text = text(key, val), VerticalAlignment = VerticalAlignment.Center, Foreground = UiKit.TextSecondary });
+                    list.Children.Add(row);
+                }
+            }
+            Fill(minimumList, minimums, (k, v) => $"{FocusName(k)} {(ScoutEngine.IsLowerBetter(k) ? "≤" : "≥")} {v}");
+            Fill(weightList, weights, (k, v) => $"{FocusName(k)} × {v}");
+        }
+
+        void ClearFilters()
+        {
+            nameBox.Text = nationBox.Text = divisionBox.Text = clubBox.Text = "";
+            posBox.SelectedIndex = 0;
+            famBox.SelectedIndex = 1;
+            goalBox.SelectedIndex = 1;
+            minAge.Value = 15; maxAge.Value = 45; minCa.Value = 0; minPa.Value = 0; maxValue.Value = 0; maxWage.Value = 0;
+            expiring.IsChecked = false; excludeMine.IsChecked = true; onlyShortlist.IsChecked = false;
+            minimums.Clear(); weights.Clear();
+            RefreshLists();
+        }
+
+        ScoutCriteria ReadCriteria()
+        {
+            int lo = (int)(minAge.Value ?? 15), hi = (int)(maxAge.Value ?? 45);
+            if (lo > hi) (lo, hi) = (hi, lo);
+            return new ScoutCriteria
+            {
+                Name = nameBox.Text?.Trim() ?? "",
+                Position = SelectedPosition(),
+                MinFamiliarity = famBox.SelectedIndex switch { 0 => 18, 2 => 10, _ => 15 },
+                Role = roleBox.SelectedIndex > 0 && roleBox.SelectedIndex < roles.Count ? roles[roleBox.SelectedIndex] : null,
+                Goal = goalBox.SelectedIndex switch { 0 => ScoutGoal.Ready, 2 => ScoutGoal.Future, _ => ScoutGoal.Balanced },
+                MinAge = lo, MaxAge = hi,
+                MinCa = (int)(minCa.Value ?? 0), MinPa = (int)(minPa.Value ?? 0),
+                MaxValue = (long)(maxValue.Value ?? 0), MaxWage = (long)(maxWage.Value ?? 0),
+                Nation = nationBox.Text?.Trim() ?? "", Division = divisionBox.Text?.Trim() ?? "", Club = clubBox.Text?.Trim() ?? "",
+                ExpiringOnly = expiring.IsChecked == true,
+                ExcludeClub = excludeMine.IsChecked == true,
+                OnlyIds = onlyShortlist.IsChecked == true ? shortlist.ToHashSet() : null,
+                Minimums = minimums.ToList(),
+                Weights = weights.ToList(),
+            };
+        }
+
+        async Task ConnectAsync()
+        {
+            status.Text = "Oyuna bağlanılıyor, oyuncular okunuyor…";
+            session?.Dispose();
+            session = null;
+            players = [];
+            ToolGrid.SetItems(grid, Array.Empty<ScoutRow>());
+            ShowDetail(null);
+            var loaded = await Task.Run(() =>
+            {
+                if (OperatingSystem.IsMacOS()) MacElevation.EnsureHelperInstalled();
+                var attached = GameSession.Attach(GameSession.LoadProfiles(Path.Combine(AppContext.BaseDirectory, "offsets")), false);
+                try
+                {
+                    var date = attached.ReadGameDate() ?? DateOnly.FromDateTime(DateTime.Today);
+                    var all = attached.Players.LoadAll();
+                    foreach (var p in all) p.GameDate = date;
+                    ulong? club = null;
+                    try
+                    {
+                        if (attached.Profile.Staff is not null)
+                            club = attached.Staff.LoadAll().Where(s => s is { Kind.Manager: true, JobCode: 16, TeamAddress: not 0 })
+                                .Select(s => s.Club?.Address).FirstOrDefault(a => a is not null and not 0);
+                    }
+                    catch (Exception) { club = null; }
+                    long? budget = null;
+                    if (club is { } c)
+                        try { budget = attached.ClubFields.Read(c, ClubField.TransferBudgetRemaining); } catch (Exception) { budget = null; }
+                    return (Session: attached, Players: all, Date: date, Club: club, Budget: budget);
+                }
+                catch { attached.Dispose(); throw; }
+            });
+            session = loaded.Session;
+            players = loaded.Players;
+            today = loaded.Date;
+            myClub = loaded.Club;
+            myGender = myClub is { } mine ? players.FirstOrDefault(p => p.Club?.Address == mine)?.Gender : null;
+            if (loaded.Budget is > 0 && (maxValue.Value ?? 0) == 0) maxValue.Value = loaded.Budget.Value;
+            string clubName = myClub is { } m ? players.FirstOrDefault(p => p.Club?.Address == m)?.ClubName ?? "" : "";
+            status.Text = $"{players.Count:N0} oyuncu okundu · oyun tarihi {DateSetting.Format(today)}" +
+                (clubName.Length > 0 ? $" · kulübün {clubName}" : " · menajerin kulübü bulunamadı") +
+                (loaded.Budget is { } b ? $" · kalan transfer bütçen {SaleMoney(b)}" : "");
+            await SearchAsync();
+        }
+
+        async Task SearchAsync()
+        {
+            if (players.Count == 0) { status.Text = "Önce oyuna bağlan."; return; }
+            searchCts?.Cancel();
+            var cts = searchCts = new CancellationTokenSource();
+            var criteria = lastCriteria = ReadCriteria();
+            var all = players;
+            var mineAddress = myClub;
+            var gender = myGender;
+            var list = shortlist.ToHashSet();
+            var date = today;
+            status.Text = "Aranıyor…";
+            var result = await Task.Run(() => ScoutEngine.Run(all, criteria, date, mineAddress, gender, list, cts.Token), cts.Token);
+            if (cts.IsCancellationRequested) return;
+            rows = result.Rows.ToList();
+            ToolGrid.SetItems(grid, rows);
+            string fit = criteria.Weights.Count > 0 ? "özel ağırlıkların" : criteria.Role is { } r ? RoleNameTr(r.Id) : criteria.Position is { } p ? $"{PositionTr(p)} için en uygun rolü" : "her oyuncunun en iyi mevkisindeki en uygun rolü";
+            status.Text = result.Matched == 0
+                ? "Bu şartlara uyan oyuncu yok; yaş, değer ya da özellik sınırlarını genişlet."
+                : $"{result.Matched:N0} oyuncu uydu, en iyi {rows.Count} gösteriliyor · rol puanı: {fit} · öneri: {ScoutEngine.GoalWeights(criteria.Goal)}" +
+                  (result.SquadBest is { } best ? $" · kadrondaki en iyi {best:0.0}" : "");
+            if (rows.Count > 0) grid.SelectedIndex = 0;
+        }
+
+        void BuildGrid()
+        {
+            static string Num(double v) => v.ToString("0.0", CultureInfo.InvariantCulture);
+            grid.Columns.Add(ToolGrid.Text<ScoutRow>("★", r => r.Shortlisted ? "★" : "", 30, "Kısa listede", "#FACC15"));
+            grid.Columns.Add(ToolGrid.StarText<ScoutRow>("Oyuncu", r => r.Player.DisplayName, 2, 150, "Oyuncu", "#F8FAFC", true));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Yaş", r => r.Age?.ToString(CultureInfo.InvariantCulture) ?? "?", 44, "Yaş"));
+            grid.Columns.Add(ToolGrid.Text<ScoutRow>("Mevki", r => r.Player.PositionSummary, 110, "Oynayabildiği mevkiler"));
+            grid.Columns.Add(ToolGrid.StarText<ScoutRow>("Kulüp", r => r.Player.Club is null ? "Serbest" : r.Player.ClubName, 1.4, 100, "Kulüp"));
+            grid.Columns.Add(ToolGrid.Text<ScoutRow>("Uyruk", r => r.Player.NationalityName, 90, "Uyruk"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("CA", r => r.Player.CurrentAbility.ToString(CultureInfo.InvariantCulture), 44, "Mevcut yetenek"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("PA", r => r.Player.PotentialAbility > 0 ? r.Player.PotentialAbility.ToString(CultureInfo.InvariantCulture) : "?", 44, "Potansiyel yetenek; ? = oyun henüz belirlemedi"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Rol", r => Num(r.Fit), 52, "Rol uyumu (0-100)"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Öneri", r => Num(r.Score), 56, "Öneri puanı: rol uyumu, potansiyel ve değerin hedefe göre ağırlıklı ortalaması"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Kadroya göre", r => r.VsSquad is { } d ? (d >= 0 ? "+" : "") + Num(d) : "", 84, "Rol puanının kadrondaki bu mevkinin en iyisine farkı"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Değer", r => r.Value is { } v ? SaleMoney(v) : "?", 74, "Oyunun değeri; yoksa benzer oyuncuların ortası", r => r.ValueSource));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Maaş", r => r.Player.Contract is { } c ? SaleMoney(c.Wage) : "", 66, "Haftalık maaş"));
+            grid.Columns.Add(ToolGrid.Text<ScoutRow>("Sözleşme", r => r.Player.Contract?.Expires is { } e ? DateSetting.Format(e) : "", 86, "Sözleşme bitişi"));
+            ToolGrid.EnableSort<ScoutRow>(grid, new Dictionary<string, Func<ScoutRow, IComparable?>>
+            {
+                ["★"] = r => r.Shortlisted, ["Oyuncu"] = r => r.Player.DisplayName, ["Yaş"] = r => r.Age, ["Mevki"] = r => r.Player.PositionSummary,
+                ["Kulüp"] = r => r.Player.ClubName, ["Uyruk"] = r => r.Player.NationalityName,
+                ["CA"] = r => (int)r.Player.CurrentAbility, ["PA"] = r => (int)r.Player.PotentialAbility,
+                ["Rol"] = r => r.Fit, ["Öneri"] = r => r.Score, ["Kadroya göre"] = r => r.VsSquad, ["Değer"] = r => r.Value,
+                ["Maaş"] = r => r.Player.Contract?.Wage, ["Sözleşme"] = r => r.Player.Contract?.Expires,
+            });
+        }
+
+        void ShowDetail(ScoutRow? row)
+        {
+            detail.Children.Clear();
+            if (row is null) { detail.Children.Add(new TextBlock { Text = "Listeden bir oyuncu seç.", Foreground = UiKit.TextMuted }); return; }
+            var p = row.Player;
+            detail.Children.Add(new TextBlock { Text = p.DisplayName, FontSize = 17, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
+            detail.Children.Add(Line($"{row.Age?.ToString(CultureInfo.InvariantCulture) ?? "?"} yaş · {p.PositionSummary} · {p.NationalityName}"));
+            detail.Children.Add(Line($"{(p.Club is null ? "Serbest" : p.ClubName)}{(p.DivisionName.Length > 0 ? " · " + p.DivisionName : "")}"));
+            detail.Children.Add(Line($"CA {p.CurrentAbility} · PA {(p.PotentialAbility > 0 ? p.PotentialAbility.ToString(CultureInfo.InvariantCulture) : "?")} · boy {p.Height} cm"));
+            string contract = p.Contract is { } c ? $"maaş {SaleMoney(c.Wage)}/hafta · bitiş {DateSetting.Format(c.Expires)}" : "sözleşme yok";
+            detail.Children.Add(Line($"Değer {(row.Value is { } v ? SaleMoney(v) : "?")} · {contract}"));
+            if (row.ValueSource.Length > 0) detail.Children.Add(Line("Değer: " + row.ValueSource, UiKit.TextMuted));
+            try { detail.Children.Add(Line("Kişilik: " + ScoutingMetrics.Personality(p).Name)); } catch (Exception) { }
+            detail.Children.Add(new TextBlock
+            {
+                Text = $"Öneri {row.Score:0.0} = rol {row.Fit:0.0} · potansiyel {row.Potential:0.0} · değer {row.ValueScore:0.0} ({ScoutEngine.GoalWeights(lastCriteria.Goal)})",
+                Foreground = DevPurple, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0),
+            });
+
+            var toggle = new Button { Content = row.Shortlisted ? "Kısa listeden çıkar" : "Kısa listeye ekle", Margin = new Thickness(0, 4, 0, 4) };
+            toggle.Click += (_, _) =>
+            {
+                if (p.Id is not { } id) return;
+                row.Shortlisted = !row.Shortlisted;
+                if (row.Shortlisted) shortlist.Add(id); else shortlist.Remove(id);
+                try { SaveShortlist(); } catch (Exception ex) { status.Text = "Kısa liste kaydedilemedi: " + UserMessage.For(ex); }
+                ToolGrid.SetItems(grid, rows);
+                grid.SelectedItem = row;
+            };
+            detail.Children.Add(toggle);
+
+            detail.Children.Add(ToolGrid.ToolSectionHeader("EN UYGUN ROLLERİ"));
+            if (Catalog() is { } catalog)
+            {
+                var best = PositionsFor(p).SelectMany(pos => catalog.At(pos, PossessionPhase.InPossession)
+                        .Select(r => (Role: r, Position: pos, Score: RoleScoreOf(new RoleChoice(r, pos, ""), p, null))))
+                    .OrderByDescending(x => x.Score).Take(5);
+                foreach (var (role, pos, score) in best)
+                    detail.Children.Add(Line($"{score:0.0}  {RoleNameTr(role.Id)} · {PositionTr(pos)}"));
+            }
+            else detail.Children.Add(Line("Rol kataloğu bulunamadı.", UiKit.TextMuted));
+
+            bool keeper = BestPosition(p) == PlayerPosition.Goalkeeper;
+            var groups = keeper
+                ? new[] { ("KALECİLİK", AttributeGroup.Goalkeeping), ("ZİHİNSEL", AttributeGroup.Mental), ("FİZİKSEL", AttributeGroup.Physical) }
+                : new[] { ("TEKNİK", AttributeGroup.Technical), ("ZİHİNSEL", AttributeGroup.Mental), ("FİZİKSEL", AttributeGroup.Physical) };
+            foreach (var (title, group) in groups)
+            {
+                detail.Children.Add(ToolGrid.ToolSectionHeader(title));
+                var keys = Enum.GetValues<PlayerAttribute>().Where(a => PlayerAttributeInfo.GroupOf(a) == group).Select(a => "A:" + a);
+                detail.Children.Add(StatTable(p, keys));
+            }
+            detail.Children.Add(ToolGrid.ToolSectionHeader("GİZLİ VE KARAKTER"));
+            string[] hidden = ["A:Consistency", "A:ImportantMatches", "A:Versatility", "A:InjuryProneness", "A:Dirtiness"];
+            detail.Children.Add(StatTable(p, hidden.Concat(Enum.GetValues<PersonalityAttribute>().Select(q => "P:" + q))));
+        }
+
+        static TextBlock Line(string text, IBrush? color = null) => new() { Text = text, Foreground = color ?? UiKit.TextSecondary, TextWrapping = TextWrapping.Wrap };
+
+        static Control StatTable(PlayerRecord p, IEnumerable<string> keys)
+        {
+            var table = new Grid { ColumnDefinitions = new ColumnDefinitions("*,34") };
+            int row = 0;
+            foreach (var key in keys)
+            {
+                if (key is "A:LeftFoot" or "A:RightFoot") continue;
+                table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                string name = FocusName(key).Replace("Kaleci: ", "").Replace("Gizli: ", "").Replace("Karakter: ", "");
+                var label = new TextBlock { Text = name, Foreground = UiKit.TextSecondary, TextTrimming = TextTrimming.CharacterEllipsis };
+                int? value = ScoutEngine.Stat(p, key);
+                bool lower = ScoutEngine.IsLowerBetter(key);
+                IBrush color = value is not { } v ? UiKit.TextMuted : (lower ? 21 - v : v) switch { >= 16 => Good, >= 11 => Fine, >= 6 => Weak, _ => Bad };
+                var number = new TextBlock { Text = value?.ToString(CultureInfo.InvariantCulture) ?? "?", Foreground = color, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Right };
+                Grid.SetRow(label, row); Grid.SetRow(number, row); Grid.SetColumn(number, 1);
+                table.Children.Add(label);
+                table.Children.Add(number);
+                row++;
+            }
+            return table;
+        }
+
+        async Task ExportAsync()
+        {
+            if (rows.Count == 0) { status.Text = "Aktarılacak sonuç yok."; return; }
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "CSV'ye aktar", SuggestedFileName = $"fm27-scout-{today:yyyy-MM-dd}.csv", DefaultExtension = "csv",
+                FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }],
+            });
+            if (file is null) return;
+            var inv = CultureInfo.InvariantCulture;
+            static string Cell(string s) => s.Contains(';') || s.Contains('"') ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
+            var csv = new StringBuilder();
+            csv.AppendLine("Oyuncu;Yaş;Mevki;Kulüp;Lig;Uyruk;CA;PA;Rol puanı;Öneri;Kadroya göre;Değer;Maaş;Sözleşme bitişi;Kısa liste");
+            foreach (var r in rows)
+            {
+                var p = r.Player;
+                csv.AppendLine(string.Join(';', new[]
+                {
+                    Cell(p.DisplayName), r.Age?.ToString(inv) ?? "", Cell(p.PositionSummary), Cell(p.Club is null ? "Serbest" : p.ClubName), Cell(p.DivisionName),
+                    Cell(p.NationalityName), p.CurrentAbility.ToString(inv), p.PotentialAbility > 0 ? p.PotentialAbility.ToString(inv) : "",
+                    r.Fit.ToString("0.0", inv), r.Score.ToString("0.0", inv), r.VsSquad?.ToString("0.0", inv) ?? "", r.Value?.ToString(inv) ?? "",
+                    p.Contract?.Wage.ToString(inv) ?? "", p.Contract?.Expires?.ToString("yyyy-MM-dd", inv) ?? "", r.Shortlisted ? "evet" : "",
+                }));
+            }
+            await using var stream = await file.OpenWriteAsync();
+            stream.SetLength(0);
+            await using var writer = new StreamWriter(stream, new UTF8Encoding(true));
+            await writer.WriteAsync(csv.ToString());
+            status.Text = $"{rows.Count} oyuncu {file.Name} dosyasına aktarıldı.";
+        }
+
+        static HashSet<int> LoadShortlist()
+        {
+            try
+            {
+                if (!File.Exists(StoreFile)) return [];
+                return (JsonSerializer.Deserialize<ScoutStore>(File.ReadAllText(StoreFile))?.Shortlist ?? []).ToHashSet();
+            }
+            catch (Exception) { return []; }
+        }
+
+        void SaveShortlist()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(StoreFile)!);
+            File.WriteAllText(StoreFile, JsonSerializer.Serialize(new ScoutStore { Shortlist = shortlist.OrderBy(x => x).ToList() }));
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            searchCts?.Cancel();
+            session?.Dispose();
+            session = null;
+            base.OnClosed(e);
+        }
+    }
+}

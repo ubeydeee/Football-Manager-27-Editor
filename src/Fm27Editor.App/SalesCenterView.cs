@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     /// The game's asking price for the player; when the game shows none, the median asking price of players of
     /// similar ability and age, both as the game values them.
     /// </summary>
-    (long? Value, string Source) SaleValue(PlayerRecord p, IReadOnlyList<PlayerRecord> all)
+    static (long? Value, string Source) SaleValue(PlayerRecord p, IReadOnlyList<PlayerRecord> all)
     {
         if (p.DisplayAskingPrice is { } own and > 0) return (own, "oyunun belirlediği değer");
         int? age = p.Age;

@@ -76,7 +76,7 @@ public sealed class App : Application
             e.Handled = true;
         };
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow();
+            desktop.MainWindow = Program.ScoutMode ? new MainWindow.ScoutWindow() : new MainWindow();
         base.OnFrameworkInitializationCompleted();
     }
 

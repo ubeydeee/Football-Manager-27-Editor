@@ -47,6 +47,8 @@ jobs:
           dotnet publish src/Fm27Editor.Tools/Fm27Editor.Tools.csproj @common -o out/tools
           New-Item -ItemType Directory release | Out-Null
           Copy-Item out/app/Fm27Editor.exe, out/tools/Fm27Editor.Tools.exe release/
+          # The same exe started under this name opens the read-only scout window (Program.ScoutMode).
+          Copy-Item out/app/Fm27Editor.exe release/Fm27Scout.exe
 
       - uses: actions/upload-artifact@v4
         with:
