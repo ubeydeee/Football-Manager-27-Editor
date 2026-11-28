@@ -491,10 +491,9 @@ public sealed partial class MainWindow
         {
             string name = FocusName("T:" + bit).Replace("Karakteristik: ", "");
             if (Has(bit)) { plan.TraitsGiven.Add(bit); changed = true; continue; }
-            if (TraitConflicts.FirstOrDefault(c => c.A == bit && Has(c.B) || c.B == bit && Has(c.A)) is { A: not 0 } or { B: not 0 } conflict
-                && (conflict.A == bit ? Has(conflict.B) : Has(conflict.A)))
+            int other = TraitConflicts.Where(c => c.A == bit || c.B == bit).Select(c => c.A == bit ? c.B : c.A).Where(Has).DefaultIfEmpty(-1).First();
+            if (other >= 0)
             {
-                int other = conflict.A == bit ? conflict.B : conflict.A;
                 plan.TraitsGiven.Add(bit);
                 FocusSay($"Kariyer planı: {player.DisplayName} için '{name}' atlandı, '{FocusName("T:" + other).Replace("Karakteristik: ", "")}' ile çelişiyor.");
                 changed = true;
