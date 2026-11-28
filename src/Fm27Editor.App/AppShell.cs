@@ -378,6 +378,10 @@ public sealed partial class MainWindow
         ToolTip.SetTip(developmentCenter, "Oyuncu gelişimi ve kariyer planları");
         developmentCenter.Click += (_, _) => ShowDevelopmentCenter(null);
         right.Children.Add(developmentCenter);
+        var assistant = new Button { Content = "Asistan", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
+        ToolTip.SetTip(assistant, "Rakip analizi, oyuncu talimatları ve maç hazırlığı");
+        assistant.Click += (_, _) => ShowAssistant();
+        right.Children.Add(assistant);
         right.Children.Add(github);
         right.Children.Add(loadGame);
 
