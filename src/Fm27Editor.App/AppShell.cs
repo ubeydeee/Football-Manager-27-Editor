@@ -386,6 +386,10 @@ public sealed partial class MainWindow
         ToolTip.SetTip(sales, "Oyuncularını oyundaki değerleriyle uygun alıcılara sat");
         sales.Click += (_, _) => ShowSalesCenter();
         right.Children.Add(sales);
+        var loans = new Button { Content = "Kiralama Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
+        ToolTip.SetTip(loans, "Oyuncularını ilk 11 oynayacakları, tesisi iyi kulüplere kirala");
+        loans.Click += (_, _) => ShowLoanCenter();
+        right.Children.Add(loans);
         right.Children.Add(github);
         right.Children.Add(loadGame);
 
