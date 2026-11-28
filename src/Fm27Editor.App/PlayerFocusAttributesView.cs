@@ -733,6 +733,11 @@ public sealed partial class MainWindow
         if (targets.Count == 0) { FocusSay("Önce kadroda oyuncuları işaretle."); return; }
 
         var templates = AllTemplates();
+        var mode = new ComboBox
+        {
+            ItemsSource = new[] { "Şablon", "Hedefli adımlar (özellik → hedef)", "Her oyuncunun en iyi rolüne göre" },
+            SelectedIndex = 1, Width = 300,
+        };
         var template = new ComboBox { ItemsSource = templates, SelectedIndex = 0, Width = 260 };
         var rounds = new TextBox { Text = "2", Width = 60 };
         var ca = new TextBox { Watermark = "oto", Width = 70 };
@@ -740,46 +745,141 @@ public sealed partial class MainWindow
         var replace = new CheckBox { Content = "Mevcut planların yerine yaz (işaretsizse sona ekler)", IsChecked = true };
         var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
 
+        // Targeted steps: the same as "Plana adım ekle" in the Development Center, queued once and given to every selected player.
+        var stat = new ComboBox
+        {
+            ItemsSource = FocusStats.Where(x => !x.Key.StartsWith("T:", StringComparison.Ordinal)).Select(x => new FocusChoice(x.Key, x.Name)).ToList(),
+            SelectedIndex = 0, Width = 220, MaxDropDownHeight = 420,
+        };
+        var target = new TextBox { Watermark = "+1", Width = 60 };
+        var count = new TextBox { Text = "1", Width = 50 };
+        var queued = new List<FocusStep>();
+        var queue = new ListBox { Height = 170, Background = UiKit.SurfaceAlt };
+        void FillQueue()
+        {
+            queue.ItemsSource = queued.Select((st, i) => $"{i + 1}. {FocusName(st.Key)}" + (st.Target > 0 ? $" → {st.Target}" : " +1")).ToList();
+        }
+        var addStep = FocusButton("Listeye ekle", () =>
+        {
+            if (stat.SelectedItem is not FocusChoice chosen) return;
+            int goal = 0;
+            if (!string.IsNullOrWhiteSpace(target.Text) && (!int.TryParse(target.Text.Trim(), out goal) || goal < 1 || goal > 20))
+            { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
+            if (!int.TryParse(count.Text, out int times) || times < 1 || times > 20) { FocusSay("Adet 1 ile 20 arasında olmalı."); return; }
+            if (goal > 0) times = 1;
+            for (int i = 0; i < times; i++) queued.Add(new FocusStep { Key = chosen.Key, Target = goal });
+            FillQueue();
+        });
+        addStep.Classes.Add("accent");
+        var up = FocusButton("Yukarı", () =>
+        {
+            int i = queue.SelectedIndex;
+            if (i <= 0) return;
+            (queued[i - 1], queued[i]) = (queued[i], queued[i - 1]);
+            FillQueue(); queue.SelectedIndex = i - 1;
+        });
+        var down = FocusButton("Aşağı", () =>
+        {
+            int i = queue.SelectedIndex;
+            if (i < 0 || i >= queued.Count - 1) return;
+            (queued[i + 1], queued[i]) = (queued[i], queued[i + 1]);
+            FillQueue(); queue.SelectedIndex = i + 1;
+        });
+        var remove = FocusButton("Seçileni sil", () =>
+        {
+            if (queue.SelectedIndex < 0) return;
+            queued.RemoveAt(queue.SelectedIndex);
+            FillQueue();
+        });
+        var clear = FocusButton("Listeyi temizle", () => { queued.Clear(); FillQueue(); });
+
+        var budget = new TextBox { Watermark = "boş = PA'ya kadar", Width = 140 };
+
+        var templatePanel = new StackPanel { Spacing = 8 };
+        templatePanel.Children.Add(FocusRow(FocusLabel("Şablon"), template, FocusLabel("Tur"), rounds));
+        var targetPanel = new StackPanel { Spacing = 8 };
+        targetPanel.Children.Add(FocusRow(stat, FocusLabel("Hedef"), target, FocusLabel("Adet"), count, addStep));
+        targetPanel.Children.Add(queue);
+        targetPanel.Children.Add(FocusRow(up, down, remove, clear));
+        targetPanel.Children.Add(FocusLabel("Hedef boşsa +1 puan. Hedefe zaten ulaşmış oyuncuda o adım atlanır."));
+        var rolePanel = new StackPanel { Spacing = 8 };
+        rolePanel.Children.Add(FocusRow(FocusLabel("CA bütçesi"), budget));
+        rolePanel.Children.Add(FocusLabel("Her oyuncu için en iyi 'topa sahipken' rolü bulunur ve Gelişim Merkezi'ndeki 'Bu role göre plan oluştur' ile aynı plan kurulur."));
+        void ShowMode()
+        {
+            templatePanel.IsVisible = mode.SelectedIndex == 0;
+            targetPanel.IsVisible = mode.SelectedIndex == 1;
+            rolePanel.IsVisible = mode.SelectedIndex == 2;
+        }
+        mode.SelectionChanged += (_, _) => ShowMode();
+        ShowMode();
+
         var apply = FocusButtonAsync("Uygula ve başlat", async () =>
         {
             if (ParseStepCa(ca.Text) is not { } cost) { FocusSay("CA boş/oto ya da 1-50 arası bir sayı olmalı."); return; }
-            if (!int.TryParse(rounds.Text, out int times) || times < 1 || times > 10) { FocusSay("Tur 1 ile 10 arasında olmalı."); return; }
+            int times = 1;
+            if (mode.SelectedIndex == 0 && (!int.TryParse(rounds.Text, out times) || times < 1 || times > 10)) { FocusSay("Tur 1 ile 10 arasında olmalı."); return; }
+            if (mode.SelectedIndex == 1 && queued.Count == 0) { FocusSay("Önce listeye en az bir adım ekle."); return; }
+            double? roleBudget = null;
+            if (mode.SelectedIndex == 2 && !string.IsNullOrWhiteSpace(budget.Text))
+            {
+                if (!double.TryParse(budget.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var b) || b <= 0)
+                { FocusSay("CA bütçesi boş ya da pozitif bir sayı olmalı."); return; }
+                roleBudget = b;
+            }
             var text = speed.Text?.Trim() ?? "";
             if (text.Length > 0 && (ParseSpeed(text) is not { } m || m != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(m)))
             { FocusSay("Hız 1.1 ile 20 arasında olmalı (1 = normal)."); return; }
             var chosenTemplate = templates[Math.Max(0, template.SelectedIndex)];
             int done = 0;
             var failed = new List<string>();
-            foreach (var player in targets)
+            foreach (var record in targets)
             {
                 try
                 {
+                    var player = backend.Session.Players.Reload(record.Address) is { } fresh && fresh.Id == record.Id ? fresh : record;
                     var plan = PlanOf(player.Id!.Value, player.DisplayName);
                     if (replace.IsChecked == true)
                     {
                         focusRunning.Remove(player.Id.Value);
                         plan.Steps.Clear(); plan.Done = 0; plan.Saved = 0; plan.HighestCa = 0; plan.Note = ""; plan.LastGiven = "";
                     }
-                    plan.Steps.AddRange(ExpandTemplate(chosenTemplate, times, cost));
+                    List<FocusStep> steps;
+                    if (mode.SelectedIndex == 0) steps = ExpandTemplate(chosenTemplate, times, cost).ToList();
+                    else if (mode.SelectedIndex == 1)
+                        steps = queued.Where(st => st.Target == 0 || FocusValue(player, st.Key) < st.Target)
+                            .Select(st => new FocusStep { Key = st.Key, Ca = cost, Target = st.Target }).ToList();
+                    else
+                    {
+                        var role = RoleChoicesFor(player).FirstOrDefault(c => c.Role.Phase == PossessionPhase.InPossession);
+                        double room = player.PotentialAbility - player.CurrentAbility;
+                        steps = role is null || room <= 0 ? [] : BuildRolePlan(player, role, Math.Min(roleBudget ?? room, room), Project(player, plan.Steps, plan.Done));
+                    }
+                    if (steps.Count == 0) { failed.Add($"{player.DisplayName}: eklenecek adım yok (hedefte ya da PA dolu)"); continue; }
+                    plan.Steps.AddRange(steps);
                     if (text.Length > 0) plan.Speed = text;
                     await FocusStartAsync(player);
                     done++;
                 }
-                catch (Exception ex) { failed.Add($"{player.DisplayName}: {UserMessage.For(ex)}"); }
+                catch (Exception ex) { failed.Add($"{record.DisplayName}: {UserMessage.For(ex)}"); }
             }
             SaveFocus();
-            result.Text = $"{done} oyuncuya plan uygulandı." + (failed.Count > 0 ? $"\nOlmayanlar: {string.Join("; ", failed.Take(3))}" : "");
+            result.Text = $"{done} oyuncuya plan uygulandı." + (failed.Count > 0 ? $"\nAtlananlar ({failed.Count}): {string.Join("; ", failed.Take(5))}{(failed.Count > 5 ? "…" : "")}" : "");
             FocusSay($"Toplu kariyer planı: {done} oyuncu.");
         });
+        apply.Classes.Add("accent");
 
         var content = new StackPanel { Spacing = 8, Margin = new Thickness(12) };
         content.Children.Add(FocusLabel($"Seçili {targets.Count} oyuncu: {string.Join(", ", targets.Take(8).Select(p => p.DisplayName))}{(targets.Count > 8 ? "…" : "")}", true));
-        content.Children.Add(FocusRow(FocusLabel("Şablon"), template, FocusLabel("Tur"), rounds));
+        content.Children.Add(FocusRow(FocusLabel("Ne eklensin"), mode));
+        content.Children.Add(templatePanel);
+        content.Children.Add(targetPanel);
+        content.Children.Add(rolePanel);
         content.Children.Add(FocusRow(FocusLabel("CA"), ca, FocusLabel("Hız"), speed));
         content.Children.Add(replace);
         content.Children.Add(apply);
         content.Children.Add(result);
-        FocusWindow("Toplu kariyer planı", content, 600, 360);
+        FocusWindow("Toplu kariyer planı", new ScrollViewer { Content = content }, 680, 620);
     }
 
     void ShowFocusOverview() => ShowDevelopmentCenter(null);
