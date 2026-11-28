@@ -961,17 +961,52 @@ public sealed partial class MainWindow
             }
         }
 
-        StackPanel Lineup(string title, ClubChoice club, Formation formation, List<ComboBox> boxes, List<PlayerPosition> slots, List<ComboBox> roleBoxes)
+        StackPanel Lineup(string title, ClubChoice club, Formation formation, List<ComboBox> boxes, List<PlayerPosition> slots, List<ComboBox> roleBoxes,
+            string? saveKey = null, bool freshPlayers = false)
         {
             var squad = ReadClubPlayers(club.Address);
             var auto = AutoEleven(squad, formation);
             boxes.Clear(); slots.Clear(); roleBoxes.Clear();
+
+            // My saved eleven for this formation: positions and roles always, players unless asked for a fresh suggestion.
+            var saved = new List<(int? Id, PlayerPosition? Position, string? Role)>();
+            if (saveKey is not null && Store().MyLineups.TryGetValue(saveKey, out var raw) && raw.Count == formation.Slots.Length)
+                foreach (var entry in raw)
+                {
+                    var parts = entry.Split('|');
+                    int? id = parts.Length > 0 && int.TryParse(parts[0], out int pid) ? pid : null;
+                    PlayerPosition? position = parts.Length > 1 && int.TryParse(parts[1], out int pos) && Enum.IsDefined(typeof(PlayerPosition), pos) ? (PlayerPosition)pos : null;
+                    saved.Add((id, position, parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null));
+                }
+            var picks = new SquadPlayer?[formation.Slots.Length];
+            if (saved.Count > 0)
+            {
+                var used = new HashSet<int>();
+                if (!freshPlayers)
+                    for (int i = 0; i < picks.Length; i++)
+                    {
+                        var keep = squad.FirstOrDefault(x => x.Player.Id == saved[i].Id && x.Injury is null && !(skipTiredInAuto && x.Tired));
+                        if (keep is not null && used.Add(keep.Player.Id!.Value)) picks[i] = keep;
+                    }
+                for (int i = 0; i < picks.Length; i++)
+                {
+                    if (picks[i] is not null) continue;
+                    var at = saved[i].Position ?? formation.Slots[i];
+                    var options = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (at == GK) == (BestPosition(x.Player) == GK)).ToList();
+                    var rested = skipTiredInAuto ? options.Where(x => !x.Tired).ToList() : options;
+                    var pick = (rested.Count > 0 ? rested : options).OrderByDescending(x => SlotScore(x.Player, at)).FirstOrDefault();
+                    if (pick is not null) { used.Add(pick.Player.Id!.Value); picks[i] = pick; }
+                }
+            }
+            else
+                for (int i = 0; i < picks.Length; i++) picks[i] = auto[i];
+
             var panel = new StackPanel { Spacing = 4 };
             panel.Children.Add(DevText(title, 14, UiKit.TextPrimary, true));
             for (int i = 0; i < formation.Slots.Length; i++)
             {
-                var slot = formation.Slots[i];
-                var box = new ComboBox { ItemsSource = squad, SelectedItem = auto[i], Width = 300, MaxDropDownHeight = 420, FontSize = 12 };
+                var slot = saved.Count > 0 && saved[i].Position is { } sp ? sp : formation.Slots[i];
+                var box = new ComboBox { ItemsSource = squad, SelectedItem = picks[i], Width = 300, MaxDropDownHeight = 420, FontSize = 12 };
                 boxes.Add(box); slots.Add(slot);
                 var positionBox = new ComboBox
                 {
@@ -981,10 +1016,14 @@ public sealed partial class MainWindow
                 ToolTip.SetTip(positionBox, "Bu oyuncunun oynadığı mevki; dizilişi elle düzeltmek için değiştir.");
                 int index = i;
                 var roleBox = new ComboBox { Width = 210, FontSize = 12, MaxDropDownHeight = 420 };
-                ToolTip.SetTip(roleBox, "Topa sahipken rolü; otomatik = bu oyuncuya en uygun rol.");
+                ToolTip.SetTip(roleBox, "Topa sahipken rolü; otomatik = bu oyuncuya en uygun rol. Seçimin bu diziliş için hatırlanır.");
                 roleBoxes.Add(roleBox);
+                string? wanted = saved.Count > 0 ? saved[i].Role : null;
                 void FillRoles()
                 {
+                    // Keep the slot's role when the player changes: the role belongs to the tactic, not to the player.
+                    var keepRole = (roleBox.SelectedItem as RoleItem)?.Role?.Id ?? wanted;
+                    wanted = null;
                     var p = (box.SelectedItem as SquadPlayer)?.Player;
                     var at = slots[index];
                     var items = new List<RoleItem> { new(null, "Rol: otomatik") };
@@ -995,7 +1034,7 @@ public sealed partial class MainWindow
                             items.Add(new RoleItem(r, $"{RoleNameTr(r.Id)} {score:0}"));
                         }
                     roleBox.ItemsSource = items;
-                    roleBox.SelectedIndex = 0;
+                    roleBox.SelectedIndex = Math.Max(0, items.FindIndex(x => x.Role?.Id == keepRole && keepRole is not null));
                 }
                 FillRoles();
                 box.SelectionChanged += (_, _) => FillRoles();
@@ -1009,11 +1048,21 @@ public sealed partial class MainWindow
             return panel;
         }
 
-        void LoadLineups()
+        void SaveMyLineup()
+        {
+            if (myFormation.SelectedItem is not Formation f || myBoxes.Count != f.Slots.Length) return;
+            Store().MyLineups[f.Name] = myBoxes.Select((box, i) =>
+                $"{(box.SelectedItem as SquadPlayer)?.Player.Id}|{(int)mySlots[i]}|{(myRoleBoxes[i].SelectedItem as RoleItem)?.Role?.Id}").ToList();
+            SaveFocus();
+        }
+
+        void LoadLineups(bool freshPlayers = false)
         {
             lineups.Children.Clear();
             if (mine.SelectedItem is not ClubChoice myClub || opponent is null) return;
-            var left = Lineup($"{myClub.Name} ({myFormation.SelectedItem})", myClub, (Formation)myFormation.SelectedItem!, myBoxes, mySlots, myRoleBoxes);
+            var formation = (Formation)myFormation.SelectedItem!;
+            string? key = myClub.Address == MyClubAddress() ? formation.Name : null;
+            var left = Lineup($"{myClub.Name} ({formation})", myClub, formation, myBoxes, mySlots, myRoleBoxes, key, freshPlayers);
             var right = Lineup($"{opponent.Name} ({theirFormation.SelectedItem})", opponent, (Formation)theirFormation.SelectedItem!, theirBoxes, theirSlots, theirRoleBoxes);
             Grid.SetColumn(right, 2);
             lineups.Children.Add(left);
@@ -1068,6 +1117,7 @@ public sealed partial class MainWindow
             var my = SquadFrom(myBoxes, mySlots);
             var their = SquadFrom(theirBoxes, theirSlots);
             var myRoles = RolesFrom(myBoxes, myRoleBoxes, mySlots);
+            if (myClub.Address == MyClubAddress()) SaveMyLineup();
             var theirRoles = RolesFrom(theirBoxes, theirRoleBoxes, theirSlots);
             if (my.Eleven.Count < 7 || their.Eleven.Count < 7) { FocusSay("İlk 11'lerde en az 7 oyuncu seçili olmalı."); return; }
             var (weak, strong) = TeamReport(their);
@@ -1309,7 +1359,7 @@ public sealed partial class MainWindow
         analyze.Classes.Add("accent");
         var analyzeTop = FocusButton("Analiz et", Analyze);
         analyzeTop.Classes.Add("accent");
-        var resetXi = FocusButton("İlk 11'leri yeniden öner", LoadLineups);
+        var resetXi = FocusButton("İlk 11'leri yeniden öner", () => LoadLineups(true));
         var copy = FocusButtonAsync("Raporu kopyala", async () =>
         {
             if (reportText.Length == 0) { FocusSay("Önce analiz et."); return; }

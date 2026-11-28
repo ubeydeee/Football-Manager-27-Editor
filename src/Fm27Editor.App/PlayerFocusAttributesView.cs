@@ -90,6 +90,8 @@ public sealed partial class MainWindow
         public List<string> RecentOpponents { get; set; } = [];
         // Young players already shown on the youth radar, so new arrivals stand out.
         public List<int> SeenYouth { get; set; } = [];
+        // Assistant: my eleven per formation, one "playerId|position|roleId" per slot (empty parts = automatic).
+        public Dictionary<string, List<string>> MyLineups { get; set; } = [];
     }
 
     sealed class FocusShare
