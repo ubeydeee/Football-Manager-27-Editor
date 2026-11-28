@@ -962,21 +962,21 @@ public sealed partial class MainWindow
             // ---------- Bu maça özel ----------
             var plans = Formations.Select(f => ScoreFormation(squadMine, f, their)).OrderByDescending(x => x.Score).ToList();
             var bestPlan = plans[0];
-            var matchPanel = new StackPanel { Spacing = 6 };
+            var matchCard = new StackPanel { Spacing = 6 };
             reportText.AppendLine().AppendLine($"BU MAÇA ÖZEL ({opponent.Name})");
             var mainForMatch = plans.First(x => x.Formation == mainPlan.Formation);
             if (bestPlan.Formation == mainPlan.Formation || bestPlan.Score < mainForMatch.Score + 1.5)
             {
                 string why = mainForMatch.Reasons.Count > 0 ? "  ·  " + string.Join(", ", mainForMatch.Reasons) : "";
-                matchPanel.Children.Add(DevText($"Diziliş: ana diziliş ({mainPlan.Formation.Name}) bu rakibe de uygun{why}", 14, DevGreen, true));
+                matchCard.Children.Add(DevText($"Diziliş: ana diziliş ({mainPlan.Formation.Name}) bu rakibe de uygun{why}", 14, DevGreen, true));
                 reportText.AppendLine($"Diziliş: ana diziliş {mainPlan.Formation.Name} kalsın");
             }
             else
             {
-                matchPanel.Children.Add(DevText($"Diziliş: {mainPlan.Formation.Name} yerine {bestPlan.Formation.Name}  ·  {string.Join(", ", bestPlan.Reasons)}", 14, DevAmber, true));
+                matchCard.Children.Add(DevText($"Diziliş: {mainPlan.Formation.Name} yerine {bestPlan.Formation.Name}  ·  {string.Join(", ", bestPlan.Reasons)}", 14, DevAmber, true));
                 reportText.AppendLine($"Diziliş: {mainPlan.Formation.Name} yerine {bestPlan.Formation.Name} ({string.Join(", ", bestPlan.Reasons)})");
-                matchPanel.Children.Add(RolesTable(bestPlan));
-                matchPanel.Children.Add(FocusButton($"{bestPlan.Formation.Name} dizilişini ilk 11'e uygula", () =>
+                matchCard.Children.Add(RolesTable(bestPlan));
+                matchCard.Children.Add(FocusButton($"{bestPlan.Formation.Name} dizilişini ilk 11'e uygula", () =>
                 {
                     myFormation.SelectedItem = bestPlan.Formation;
                     LoadLineups();
@@ -994,13 +994,13 @@ public sealed partial class MainWindow
                 reportText.AppendLine($"- {ins.Name}: {baseValue} → {ins.Value} ({ins.Reason})");
             }
             if (deltas.Count == 0)
-                matchPanel.Children.Add(DevText("Talimatlar: ana taktik bu rakibe uygun, değişiklik gerekmiyor.", 13, UiKit.TextSecondary));
+                matchCard.Children.Add(DevText("Talimatlar: ana taktik bu rakibe uygun, değişiklik gerekmiyor.", 13, UiKit.TextSecondary));
             else
             {
-                matchPanel.Children.Add(DevText($"Ana taktikten değiştirmen gerekenler ({deltas.Count}):", 14, DevPurple, true));
-                matchPanel.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Ana taktik", "Bu maç", "Sebep" } }.Concat(deltas), "230,190,220,*"));
+                matchCard.Children.Add(DevText($"Ana taktikten değiştirmen gerekenler ({deltas.Count}):", 14, DevPurple, true));
+                matchCard.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Ana taktik", "Bu maç", "Sebep" } }.Concat(deltas), "230,190,220,*"));
             }
-            report.Children.Add(DevCard($"Bu maça özel ({opponent.Name})", matchPanel));
+            report.Children.Add(DevCard($"Bu maça özel ({opponent.Name})", matchCard));
 
             // ---------- Kadro derinliği ----------
             var depth = new List<string>();
