@@ -53,7 +53,14 @@ public sealed partial class MainWindow
         readonly NumericUpDown minAge = Number(15, 45, 15), maxAge = Number(15, 45, 45), minCa = Number(0, 200, 0), minPa = Number(0, 200, 0);
         readonly NumericUpDown maxValue = Money(), maxWage = Money();
         readonly TextBox nationBox = Input("Uyruk"), divisionBox = Input("Lig"), clubBox = Input("Kulüp");
-        readonly CheckBox expiring = new() { Content = "Serbest ya da sözleşmesi 1 yıl içinde bitenler" };
+        readonly ComboBox expiryBox = new()
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0,
+            ItemsSource = new[] { "Hepsi", "Sadece serbest oyuncular", "Serbest ya da 6 ay içinde bitenler (ön sözleşme)", "Serbest ya da 1 yıl içinde bitenler" },
+        };
+        readonly CheckBox releaseOnly = new() { Content = "Serbest kalma maddesi olanlar" };
+        readonly NumericUpDown maxRelease = Money();
+        readonly CheckBox bargainsOnly = new() { Content = "Sadece fırsat transferleri" };
         readonly CheckBox excludeMine = new() { Content = "Kendi kulübümü hariç tut", IsChecked = true };
         readonly CheckBox onlyShortlist = new() { Content = "Sadece kısa listem" };
         readonly List<(string Key, int Value)> minimums = [];
@@ -195,7 +202,12 @@ public sealed partial class MainWindow
             panel.Children.Add(nationBox);
             panel.Children.Add(divisionBox);
             panel.Children.Add(clubBox);
-            panel.Children.Add(expiring);
+            panel.Children.Add(Caption("Sözleşme bitişi"));
+            panel.Children.Add(expiryBox);
+            panel.Children.Add(releaseOnly);
+            panel.Children.Add(Caption("Serbest kalma maddesi en fazla (0 = sınırsız)"));
+            panel.Children.Add(maxRelease);
+            panel.Children.Add(bargainsOnly);
             panel.Children.Add(excludeMine);
             panel.Children.Add(onlyShortlist);
 
@@ -262,7 +274,7 @@ public sealed partial class MainWindow
             famBox.SelectedIndex = 1;
             goalBox.SelectedIndex = 1;
             minAge.Value = 15; maxAge.Value = 45; minCa.Value = 0; minPa.Value = 0; maxValue.Value = 0; maxWage.Value = 0;
-            expiring.IsChecked = false; excludeMine.IsChecked = true; onlyShortlist.IsChecked = false;
+            expiryBox.SelectedIndex = 0; releaseOnly.IsChecked = false; maxRelease.Value = 0; bargainsOnly.IsChecked = false; excludeMine.IsChecked = true; onlyShortlist.IsChecked = false;
             minimums.Clear(); weights.Clear();
             RefreshLists();
         }
@@ -282,7 +294,10 @@ public sealed partial class MainWindow
                 MinCa = (int)(minCa.Value ?? 0), MinPa = (int)(minPa.Value ?? 0),
                 MaxValue = (long)(maxValue.Value ?? 0), MaxWage = (long)(maxWage.Value ?? 0),
                 Nation = nationBox.Text?.Trim() ?? "", Division = divisionBox.Text?.Trim() ?? "", Club = clubBox.Text?.Trim() ?? "",
-                ExpiringOnly = expiring.IsChecked == true,
+                Expiry = (ScoutExpiry)Math.Clamp(expiryBox.SelectedIndex, 0, 3),
+                ReleaseClauseOnly = releaseOnly.IsChecked == true,
+                MaxReleaseClause = (long)(maxRelease.Value ?? 0),
+                BargainsOnly = bargainsOnly.IsChecked == true,
                 ExcludeClub = excludeMine.IsChecked == true,
                 OnlyIds = onlyShortlist.IsChecked == true ? shortlist.ToHashSet() : null,
                 Minimums = minimums.ToList(),
@@ -346,8 +361,12 @@ public sealed partial class MainWindow
             var gender = myGender;
             var list = shortlist.ToHashSet();
             var date = today;
-            status.Text = "Aranıyor…";
-            var result = await Task.Run(() => ScoutEngine.Run(all, criteria, date, mineAddress, gender, list, cts.Token), cts.Token);
+            var reader = session?.Contracts;
+            Func<PlayerRecord, ScoutContract?>? contracts = reader is null ? null : (Func<PlayerRecord, ScoutContract?>)(p =>
+                reader.Read(p) is { } d ? new ScoutContract(d.Transfer, d.Loan, d.Terms) : null);
+            bool slow = criteria.ReleaseClauseOnly || criteria.MaxReleaseClause > 0 || criteria.BargainsOnly;
+            status.Text = slow ? "Aranıyor; sözleşmeler oyundan okunuyor, biraz sürebilir…" : "Aranıyor…";
+            var result = await Task.Run(() => ScoutEngine.Run(all, criteria, date, mineAddress, gender, list, contracts, cts.Token), cts.Token);
             if (cts.IsCancellationRequested) return;
             rows = result.Rows.ToList();
             ToolGrid.SetItems(grid, rows);
@@ -376,6 +395,8 @@ public sealed partial class MainWindow
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Değer", r => r.Value is { } v ? SaleMoney(v) : "?", 74, "Oyunun değeri; yoksa benzer oyuncuların ortası", r => r.ValueSource));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Maaş", r => r.Player.Contract is { } c ? SaleMoney(c.Wage) : "", 66, "Haftalık maaş"));
             grid.Columns.Add(ToolGrid.Text<ScoutRow>("Sözleşme", r => r.Player.Contract?.Expires is { } e ? DateSetting.Format(e) : "", 86, "Sözleşme bitişi"));
+            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Madde", r => r.Contract?.ReleaseFee is { } f ? SaleMoney(f) : "", 70, "Serbest kalma maddesi (asgari bonservis)"));
+            grid.Columns.Add(ToolGrid.StarText<ScoutRow>("Fırsat", r => r.BargainText, 2, 120, "Neden fırsat: serbest, ön sözleşme, satış listesi, ucuz madde, benzerlerinden ucuz", "#22C55E"));
             ToolGrid.EnableSort<ScoutRow>(grid, new Dictionary<string, Func<ScoutRow, IComparable?>>
             {
                 ["★"] = r => r.Shortlisted, ["Oyuncu"] = r => r.Player.DisplayName, ["Yaş"] = r => r.Age, ["Mevki"] = r => r.Player.PositionSummary,
@@ -383,6 +404,7 @@ public sealed partial class MainWindow
                 ["CA"] = r => (int)r.Player.CurrentAbility, ["PA"] = r => (int)r.Player.PotentialAbility,
                 ["Rol"] = r => r.Fit, ["Öneri"] = r => r.Score, ["Kadroya göre"] = r => r.VsSquad, ["Değer"] = r => r.Value,
                 ["Maaş"] = r => r.Player.Contract?.Wage, ["Sözleşme"] = r => r.Player.Contract?.Expires,
+                ["Madde"] = r => r.Contract?.ReleaseFee, ["Fırsat"] = r => r.Bargains.Count,
             });
         }
 
@@ -398,6 +420,26 @@ public sealed partial class MainWindow
             string contract = p.Contract is { } c ? $"maaş {SaleMoney(c.Wage)}/hafta · bitiş {DateSetting.Format(c.Expires)}" : "sözleşme yok";
             detail.Children.Add(Line($"Değer {(row.Value is { } v ? SaleMoney(v) : "?")} · {contract}"));
             if (row.ValueSource.Length > 0) detail.Children.Add(Line("Değer: " + row.ValueSource, UiKit.TextMuted));
+            if (row.Price is { } price && price != row.Value) detail.Children.Add(Line($"Ödenecek tahmini bedel: {SaleMoney(price)}", Good));
+            if (row.Contract is { } contract)
+            {
+                string transfer = contract.Transfer switch
+                {
+                    TransferListing.Listed => "satış listesinde", TransferListing.ByRequest => "kendi isteğiyle satış listesinde",
+                    TransferListing.NotForSale => "satılık değil", TransferListing.None => "listede değil", _ => "bilinmiyor",
+                };
+                string loan = contract.Loan switch
+                {
+                    LoanListing.Listed => "kiralık listesinde", LoanListing.NotForLoan => "kiralık verilmez", LoanListing.None => "listede değil", _ => "bilinmiyor",
+                };
+                detail.Children.Add(Line($"Transfer: {transfer} · Kiralık: {loan}"));
+                var clauses = contract.ReleaseClauses.ToList();
+                if (clauses.Count == 0) detail.Children.Add(Line("Sözleşmesinde serbest kalma maddesi yok.", UiKit.TextMuted));
+                foreach (var term in clauses)
+                    detail.Children.Add(Line($"{ScoutEngine.ReleaseClauseName(term.Type)}{(term.Value > 0 ? ": " + SaleMoney(term.Value) : "")}", DevPurple));
+            }
+            else if (p.Club is not null) detail.Children.Add(Line("Sözleşme maddeleri okunamadı.", UiKit.TextMuted));
+            foreach (var reason in row.Bargains) detail.Children.Add(Line("Fırsat: " + reason, Good));
             try { detail.Children.Add(Line("Kişilik: " + ScoutingMetrics.Personality(p).Name)); } catch (Exception) { }
             detail.Children.Add(new TextBlock
             {
@@ -479,7 +521,7 @@ public sealed partial class MainWindow
             var inv = CultureInfo.InvariantCulture;
             static string Cell(string s) => s.Contains(';') || s.Contains('"') ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
             var csv = new StringBuilder();
-            csv.AppendLine("Oyuncu;Yaş;Mevki;Kulüp;Lig;Uyruk;CA;PA;Rol puanı;Öneri;Kadroya göre;Değer;Maaş;Sözleşme bitişi;Kısa liste");
+            csv.AppendLine("Oyuncu;Yaş;Mevki;Kulüp;Lig;Uyruk;CA;PA;Rol puanı;Öneri;Kadroya göre;Değer;Maaş;Sözleşme bitişi;Serbest kalma maddesi;Fırsat;Kısa liste");
             foreach (var r in rows)
             {
                 var p = r.Player;
@@ -488,7 +530,8 @@ public sealed partial class MainWindow
                     Cell(p.DisplayName), r.Age?.ToString(inv) ?? "", Cell(p.PositionSummary), Cell(p.Club is null ? "Serbest" : p.ClubName), Cell(p.DivisionName),
                     Cell(p.NationalityName), p.CurrentAbility.ToString(inv), p.PotentialAbility > 0 ? p.PotentialAbility.ToString(inv) : "",
                     r.Fit.ToString("0.0", inv), r.Score.ToString("0.0", inv), r.VsSquad?.ToString("0.0", inv) ?? "", r.Value?.ToString(inv) ?? "",
-                    p.Contract?.Wage.ToString(inv) ?? "", p.Contract?.Expires?.ToString("yyyy-MM-dd", inv) ?? "", r.Shortlisted ? "evet" : "",
+                    p.Contract?.Wage.ToString(inv) ?? "", p.Contract?.Expires?.ToString("yyyy-MM-dd", inv) ?? "",
+                    r.Contract?.ReleaseFee?.ToString(inv) ?? "", Cell(r.BargainText), r.Shortlisted ? "evet" : "",
                 }));
             }
             await using var stream = await file.OpenWriteAsync();

@@ -75,4 +75,53 @@ public sealed class ScoutEngineTests
         Assert.False(Engine.Matches(young, criteria with { Name = "Yamal" }, Today, null, null));
         Assert.False(Engine.Matches(young, criteria with { OnlyIds = new HashSet<int> { 2 } }, Today, null, null));
     }
+
+    [Fact]
+    public void PriceIsZeroForFreePlayersAndTheClauseWhenItIsCheaper()
+    {
+        Assert.Equal(0, Engine.Price(true, 5_000_000, null));
+        Assert.Equal(4_000_000, Engine.Price(false, 10_000_000, 4_000_000));
+        Assert.Equal(3_000_000, Engine.Price(false, 3_000_000, 4_000_000));
+        Assert.Equal(4_000_000, Engine.Price(false, null, 4_000_000));
+        Assert.Null(Engine.Price(false, null, null));
+    }
+
+    [Fact]
+    public void BargainReasonsNameEverySignal()
+    {
+        var contract = new MainWindow.ScoutContract(TransferListing.Listed, LoanListing.None, [new ContractTerm(0, 4_000_000, -1, 0)]);
+        // Clause 4M of value 10M = 40%; asking 10M against similar players' 20M = 50% cheaper.
+        var (reasons, bargain) = Engine.BargainReasons(false, 100, contract, 10_000_000, 20_000_000, 10_000_000);
+        Assert.True(bargain);
+        Assert.Equal(new[] { "Ön sözleşme: sözleşmesi 100 gün sonra bitiyor", "Satış listesinde", "Maddesi değerinin %40'i", "Benzerlerinden %50 ucuz" }, reasons);
+    }
+
+    [Fact]
+    public void LoanListingAloneIsShownButIsNotABargain()
+    {
+        var contract = new MainWindow.ScoutContract(TransferListing.None, LoanListing.Listed, []);
+        var (reasons, bargain) = Engine.BargainReasons(false, 400, contract, 10_000_000, 11_000_000, 10_000_000);
+        Assert.False(bargain);
+        Assert.Equal(new[] { "Kiralık listesinde" }, reasons);
+        Assert.Null(contract.ReleaseFee);
+    }
+
+    [Fact]
+    public void ExpiryFilterKeepsContractsEndingInTheWindow()
+    {
+        var ending = Player(1, new DateOnly(2000, 1, 1), 120, 130);
+        var withContract = new PlayerRecord
+        {
+            Address = 9, VtableRva = 1, Id = 9, FirstName = "Test", LastName = "9", CurrentAbility = 120, PotentialAbility = 130,
+            HomeReputation = 0, CurrentReputation = 0, WorldReputation = 0, Height = 180, DateOfBirth = new DateOnly(2000, 1, 1),
+            RawAttributes = ending.RawAttributes, AttributeScale = 5, Positions = ending.Positions, Personality = ending.Personality,
+            Contract = new ContractInfo(1, 1000, Today.AddDays(150), null, new ClubInfo(5, "Club", "Club")),
+        };
+        var six = new MainWindow.ScoutCriteria { Expiry = MainWindow.ScoutExpiry.SixMonths };
+        Assert.True(Engine.Matches(withContract, six, Today, null, null));
+        Assert.True(Engine.Matches(ending, six, Today, null, null));   // no club: a free player
+        Assert.False(Engine.Matches(withContract, six with { Expiry = MainWindow.ScoutExpiry.FreeOnly }, Today, null, null));
+        Assert.False(Engine.Matches(withContract, six, Today.AddDays(-100), null, null));
+    }
 }
+

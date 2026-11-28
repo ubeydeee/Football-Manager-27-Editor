@@ -7,6 +7,9 @@ public sealed partial class MainWindow
 {
     internal enum ScoutGoal { Ready, Balanced, Future }
 
+    /// <summary>Contract end filter: any, free players only, free or ending within 6 months (pre-contract), or within a year.</summary>
+    internal enum ScoutExpiry { Any, FreeOnly, SixMonths, OneYear }
+
     /// <summary>What the scout looks for. Zero or empty means no limit.</summary>
     internal sealed record ScoutCriteria
     {
@@ -20,7 +23,10 @@ public sealed partial class MainWindow
         public int MinPa { get; init; }
         public long MaxValue { get; init; }
         public long MaxWage { get; init; }
-        public bool ExpiringOnly { get; init; }
+        public ScoutExpiry Expiry { get; init; }
+        public bool ReleaseClauseOnly { get; init; }
+        public long MaxReleaseClause { get; init; }
+        public bool BargainsOnly { get; init; }
         public bool ExcludeClub { get; init; } = true;
         public string Nation { get; init; } = "";
         public string Division { get; init; } = "";
@@ -31,18 +37,35 @@ public sealed partial class MainWindow
         public IReadOnlySet<int>? OnlyIds { get; init; }
     }
 
+    /// <summary>The parts of a contract the scout uses: transfer and loan listing and the clauses.</summary>
+    internal sealed record ScoutContract(TransferListing? Transfer, LoanListing? Loan, IReadOnlyList<ContractTerm> Terms)
+    {
+        /// <summary>The Minimum Fee Release Clause; null when the contract has none.</summary>
+        public long? ReleaseFee => Terms.FirstOrDefault(t => t.Type == 0 && t.Value > 0)?.Value;
+        public IEnumerable<ContractTerm> ReleaseClauses => Terms.Where(t => ScoutEngine.ReleaseClauseName(t.Type) is not null);
+    }
+
     internal sealed class ScoutRow(PlayerRecord player)
     {
         public PlayerRecord Player { get; } = player;
         public int? Age { get; init; }
+        public int? DaysLeft { get; init; }
         public double Fit { get; set; }
         public double Potential { get; set; }
         public double ValueScore { get; set; }
         public double Score { get; set; }
+        /// <summary>The game's asking price, or the median of similar players when the game gives none.</summary>
         public long? Value { get; set; }
         public string ValueSource { get; set; } = "";
+        /// <summary>What the club most likely pays: 0 for a free player, the release clause when it is below the value.</summary>
+        public long? Price { get; set; }
+        public ScoutContract? Contract { get; set; }
+        public bool ContractRead { get; set; }
+        public long? SimilarMedian { get; set; }
+        public List<string> Bargains { get; } = [];
         public double? VsSquad { get; set; }
         public bool Shortlisted { get; set; }
+        public string BargainText => string.Join(" · ", Bargains);
     }
 
     internal sealed record ScoutResult(IReadOnlyList<ScoutRow> Rows, int Matched, double? SquadBest);
@@ -51,11 +74,24 @@ public sealed partial class MainWindow
     internal static class ScoutEngine
     {
         public const int MaxRows = 300;
+        public const int PreContractDays = 183;
 
         /// <summary>Hidden and personality values where a higher number is worse for the club.</summary>
         static readonly HashSet<string> LowerIsBetter = ["A:Dirtiness", "A:InjuryProneness", "P:Controversy"];
 
         public static bool IsLowerBetter(string key) => LowerIsBetter.Contains(key);
+
+        /// <summary>Turkish names of the contract terms that let the player leave; null for other terms.</summary>
+        public static string? ReleaseClauseName(short type) => type switch
+        {
+            0 => "Serbest kalma maddesi",
+            1 => "Küme düşerse serbest kalma",
+            2 => "Yükselemezse serbest kalma",
+            6 => "Teknik görev teklifinde serbest kalma",
+            7 => "İstediği zaman ayrılabilir",
+            30 => "Sakatlıkta serbest kalma",
+            _ => null,
+        };
 
         /// <summary>A 1-20 attribute ("A:Pace") or personality value ("P:Ambition"); null when it cannot be read.</summary>
         public static int? Stat(PlayerRecord p, string key)
@@ -87,9 +123,9 @@ public sealed partial class MainWindow
         public static double PotentialScore(PlayerRecord p) =>
             Math.Clamp((p.PotentialAbility > 0 ? p.PotentialAbility : p.CurrentAbility) / 2.0, 0, 100);
 
-        /// <summary>100 for a free player, otherwise how far under the limit the value is; 50 when either is unknown.</summary>
-        public static double ValueScore(long? value, bool free, long limit) =>
-            free ? 100 : value is { } v && limit > 0 ? Math.Clamp(100 * (1 - (double)v / limit), 0, 100) : 50;
+        /// <summary>100 for a free player, otherwise how far under the limit the price is; 50 when either is unknown.</summary>
+        public static double ValueScore(long? price, bool free, long limit) =>
+            free ? 100 : price is { } v && limit > 0 ? Math.Clamp(100 * (1 - (double)v / limit), 0, 100) : 50;
 
         public static double Recommend(double fit, double potential, double value, ScoutGoal goal) => goal switch
         {
@@ -100,10 +136,34 @@ public sealed partial class MainWindow
 
         public static string GoalWeights(ScoutGoal goal) => goal switch
         {
-            ScoutGoal.Ready => "%75 rol uyumu, %10 potansiyel, %15 değer",
-            ScoutGoal.Future => "%30 rol uyumu, %55 potansiyel, %15 değer",
-            _ => "%55 rol uyumu, %30 potansiyel, %15 değer",
+            ScoutGoal.Ready => "%75 rol uyumu, %10 potansiyel, %15 fiyat",
+            ScoutGoal.Future => "%30 rol uyumu, %55 potansiyel, %15 fiyat",
+            _ => "%55 rol uyumu, %30 potansiyel, %15 fiyat",
         };
+
+        /// <summary>Free players cost nothing; a release clause below the value is the price; otherwise the value.</summary>
+        public static long? Price(bool free, long? value, long? releaseFee) =>
+            free ? 0 : releaseFee is { } fee && (value is not { } v || fee < v) ? fee : value;
+
+        /// <summary>
+        /// Why a player is a bargain, in Turkish: free, pre-contract, transfer listed, a release clause below his value,
+        /// an asking price under 70% of similar players'. Loan listing is shown too but is not counted as a bargain.
+        /// </summary>
+        public static (List<string> Reasons, bool Bargain) BargainReasons(bool free, int? daysLeft, ScoutContract? contract, long? askingPrice, long? similarMedian, long? value)
+        {
+            var reasons = new List<string>();
+            if (free) reasons.Add("Serbest oyuncu");
+            else if (daysLeft is { } d && d >= 0 && d <= PreContractDays) reasons.Add($"Ön sözleşme: sözleşmesi {d} gün sonra bitiyor");
+            if (contract?.Transfer is TransferListing.Listed) reasons.Add("Satış listesinde");
+            else if (contract?.Transfer is TransferListing.ByRequest) reasons.Add("Kendi isteğiyle satış listesinde");
+            if (!free && contract?.ReleaseFee is { } fee && value is { } v && v > 0 && fee < v)
+                reasons.Add($"Maddesi değerinin %{Math.Round(100.0 * fee / v)}'i");
+            if (!free && askingPrice is { } ask && ask > 0 && similarMedian is { } median && ask < median * 0.7)
+                reasons.Add($"Benzerlerinden %{Math.Round(100 - 100.0 * ask / median)} ucuz");
+            bool bargain = reasons.Count > 0;
+            if (contract?.Loan is LoanListing.Listed) reasons.Add("Kiralık listesinde");
+            return (reasons, bargain);
+        }
 
         static bool Has(string haystack, string needle) =>
             needle.Length == 0 || haystack.Contains(needle, StringComparison.CurrentCultureIgnoreCase);
@@ -122,9 +182,13 @@ public sealed partial class MainWindow
                 if ((pos == PlayerPosition.Goalkeeper) != (BestPosition(p) == PlayerPosition.Goalkeeper)) return false;
                 if (Familiarity(p, pos) < c.MinFamiliarity) return false;
             }
-            if (c.MaxValue > 0 && p.DisplayAskingPrice is { } price && price > c.MaxValue) return false;
             if (c.MaxWage > 0 && p.Contract?.Wage is { } wage && wage > c.MaxWage) return false;
-            if (c.ExpiringOnly && p.Club is not null && (p.Contract?.Expires is not { } end || end.DayNumber - today.DayNumber > 365)) return false;
+            if (c.Expiry != ScoutExpiry.Any && p.Club is not null)
+            {
+                if (c.Expiry == ScoutExpiry.FreeOnly || p.Contract?.Expires is not { } end) return false;
+                int days = end.DayNumber - today.DayNumber;
+                if (days > (c.Expiry == ScoutExpiry.SixMonths ? PreContractDays : 365)) return false;
+            }
             if (!Has(p.DisplayName, c.Name) || !Has(p.NationalityName, c.Nation) || !Has(p.DivisionName, c.Division) || !Has(p.ClubName, c.Club)) return false;
             foreach (var (key, min) in c.Minimums)
             {
@@ -134,46 +198,110 @@ public sealed partial class MainWindow
             return true;
         }
 
+        /// <summary>Players with an asking price, by CA, so similar-player prices need not scan the whole database.</summary>
+        sealed class PriceIndex(IReadOnlyList<PlayerRecord> all)
+        {
+            readonly ILookup<int, PlayerRecord> byCa = all.Where(x => x.DisplayAskingPrice is > 0).ToLookup(x => (int)x.CurrentAbility);
+            public IEnumerable<PlayerRecord> Near(PlayerRecord p) => Enumerable.Range(p.CurrentAbility - 3, 7).SelectMany(ca => byCa[ca]);
+        }
+
+        static void ReadContract(ScoutRow row, Func<PlayerRecord, ScoutContract?>? contracts)
+        {
+            if (row.ContractRead) return;
+            row.ContractRead = true;
+            if (contracts is null || row.Player.Club is null || row.Player.Contract is null) return;
+            try { row.Contract = contracts(row.Player); } catch (Exception) { row.Contract = null; }
+        }
+
+        /// <summary>Value, price, bargain reasons and score from what is known of the row now.</summary>
+        static void Appraise(ScoutRow row, ScoutCriteria c, PriceIndex index)
+        {
+            var p = row.Player;
+            bool free = p.Club is null;
+            var (median, count) = SimilarPrice(p, index.Near(p));
+            row.SimilarMedian = median;
+            if (p.DisplayAskingPrice is { } own and > 0) { row.Value = own; row.ValueSource = "oyunun belirlediği değer"; }
+            else if (median is not null) { row.Value = median; row.ValueSource = $"oyunda değer yok; benzer {count} oyuncunun oyundaki değerlerinin ortası"; }
+            else { row.Value = null; row.ValueSource = "oyunda değer yok ve yeterince benzer oyuncu bulunamadı"; }
+            if (free) row.ValueSource = "serbest oyuncu";
+            row.Price = Price(free, row.Value, row.Contract?.ReleaseFee);
+            var (reasons, _) = BargainReasons(free, row.DaysLeft, row.Contract, p.DisplayAskingPrice, median, row.Value);
+            row.Bargains.Clear();
+            row.Bargains.AddRange(reasons);
+            row.ValueScore = ValueScore(row.Price, free, c.MaxValue);
+            row.Score = Recommend(row.Fit, row.Potential, row.ValueScore, c.Goal);
+        }
+
+        static bool IsBargain(ScoutRow row) =>
+            BargainReasons(row.Player.Club is null, row.DaysLeft, row.Contract, row.Player.DisplayAskingPrice, row.SimilarMedian, row.Value).Bargain;
+
+        static bool PassesPriceFilters(ScoutRow row, ScoutCriteria c)
+        {
+            if (c.MaxValue > 0 && row.Price is { } price && price > c.MaxValue) return false;
+            if (c.ReleaseClauseOnly && row.Contract?.ReleaseFee is null) return false;
+            if (c.MaxReleaseClause > 0 && (row.Contract?.ReleaseFee is not { } fee || fee > c.MaxReleaseClause)) return false;
+            if (c.BargainsOnly && !IsBargain(row)) return false;
+            return true;
+        }
+
         /// <summary>
-        /// Every player that passes the filter, scored and ranked. The value of a player without an asking price is estimated
-        /// (median of similar players) only for the best candidates, because that estimate scans the whole database.
+        /// Every player that passes the filter, scored and ranked. Contracts (clauses, listing) are read from the game through
+        /// <paramref name="contracts"/>: for every match when a clause or bargain filter needs them, otherwise only for the best rows.
         /// </summary>
         public static ScoutResult Run(IReadOnlyList<PlayerRecord> all, ScoutCriteria c, DateOnly today, ulong? myClub, Gender? gender,
-            IReadOnlySet<int> shortlist, CancellationToken ct)
+            IReadOnlySet<int> shortlist, Func<PlayerRecord, ScoutContract?>? contracts, CancellationToken ct)
         {
             var matched = all.Where(p => Matches(p, c, today, myClub, gender)).GroupBy(p => p.Id).Select(g => g.First()).ToList();
             ct.ThrowIfCancellationRequested();
-            var rows = matched.AsParallel().WithCancellation(ct).Select(p =>
+            var index = new PriceIndex(all);
+            var scored = matched.AsParallel().WithCancellation(ct).Select(p =>
             {
-                var row = new ScoutRow(p) { Age = p.AgeOn(today), Shortlisted = shortlist.Contains(p.Id!.Value) };
+                var row = new ScoutRow(p)
+                {
+                    Age = p.AgeOn(today),
+                    DaysLeft = p.Contract?.Expires is { } e ? e.DayNumber - today.DayNumber : null,
+                    Shortlisted = shortlist.Contains(p.Id!.Value),
+                };
                 row.Fit = Fit(p, c);
                 row.Potential = PotentialScore(p);
-                row.Value = p.DisplayAskingPrice;
-                row.ValueScore = ValueScore(row.Value, p.Club is null, c.MaxValue);
-                row.Score = Recommend(row.Fit, row.Potential, row.ValueScore, c.Goal);
                 return row;
-            }).OrderByDescending(r => r.Score).Take(MaxRows * 2).ToList();
+            }).ToList();
 
-            foreach (var row in rows)
+            bool needsContracts = c.ReleaseClauseOnly || c.MaxReleaseClause > 0 || c.BargainsOnly;
+            List<ScoutRow> rows;
+            if (needsContracts)
             {
-                ct.ThrowIfCancellationRequested();
-                var (value, source) = SaleValue(row.Player, all);
-                row.Value = value;
-                row.ValueSource = row.Player.Club is null ? "serbest oyuncu" : source;
-                row.ValueScore = ValueScore(value, row.Player.Club is null, c.MaxValue);
-                row.Score = Recommend(row.Fit, row.Potential, row.ValueScore, c.Goal);
+                foreach (var row in scored) { ct.ThrowIfCancellationRequested(); ReadContract(row, contracts); }
+                scored.AsParallel().WithCancellation(ct).ForAll(row => Appraise(row, c, index));
+                rows = scored.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Score).Take(MaxRows).ToList();
             }
-            rows = rows.Where(r => c.MaxValue <= 0 || r.Player.Club is null || r.Value is not { } v || v <= c.MaxValue)
-                .OrderByDescending(r => r.Score).Take(MaxRows).ToList();
+            else
+            {
+                // Rank on the game's own price first; only the best rows get their contract read and the similar-player estimate.
+                foreach (var row in scored)
+                {
+                    row.Price = Price(row.Player.Club is null, row.Player.DisplayAskingPrice, null);
+                    row.ValueScore = ValueScore(row.Price, row.Player.Club is null, c.MaxValue);
+                    row.Score = Recommend(row.Fit, row.Potential, row.ValueScore, c.Goal);
+                }
+                // A known asking price over the limit rules the player out here; the clause filter finds those with a cheaper clause.
+                rows = scored.Where(r => c.MaxValue <= 0 || r.Price is not { } known || known <= c.MaxValue)
+                    .OrderByDescending(r => r.Score).Take(MaxRows * 2).ToList();
+                foreach (var row in rows) { ct.ThrowIfCancellationRequested(); ReadContract(row, contracts); }
+                rows.AsParallel().WithCancellation(ct).ForAll(row => Appraise(row, c, index));
+                rows = rows.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Score).Take(MaxRows).ToList();
+            }
 
             double? squadBest = null;
             if (myClub is { } club && c.Position is { } position)
             {
                 var mine = all.Where(p => p.Club?.Address == club && p.Id is not null && Familiarity(p, position) >= 15)
                     .GroupBy(p => p.Id).Select(g => g.First()).ToList();
-                if (mine.Count > 0) squadBest = mine.Max(p => Fit(p, c));
-                foreach (var row in rows) row.VsSquad = row.Fit - (squadBest ?? 0);
-                if (squadBest is null) foreach (var row in rows) row.VsSquad = null;
+                if (mine.Count > 0)
+                {
+                    squadBest = mine.Max(p => Fit(p, c));
+                    foreach (var row in rows) row.VsSquad = row.Fit - squadBest;
+                }
             }
             return new ScoutResult(rows, matched.Count, squadBest);
         }

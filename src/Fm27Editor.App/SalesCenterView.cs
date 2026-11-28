@@ -30,13 +30,23 @@ public sealed partial class MainWindow
     static (long? Value, string Source) SaleValue(PlayerRecord p, IReadOnlyList<PlayerRecord> all)
     {
         if (p.DisplayAskingPrice is { } own and > 0) return (own, "oyunun belirlediği değer");
+        var (median, count) = SimilarPrice(p, all);
+        if (median is null) return (null, "oyunda değer yok ve yeterince benzer oyuncu bulunamadı");
+        return (median, $"oyunda değer yok; benzer {count} oyuncunun oyundaki değerlerinin ortası");
+    }
+
+    /// <summary>
+    /// The median asking price the game gives players of similar ability (CA within 3, PA within 10) and age (within 2),
+    /// the player himself left out; null when fewer than 5 such players have a price.
+    /// </summary>
+    static (long? Median, int Count) SimilarPrice(PlayerRecord p, IEnumerable<PlayerRecord> candidates)
+    {
         int? age = p.Age;
-        var similar = all.Where(x => x.DisplayAskingPrice is > 0 && Math.Abs(x.CurrentAbility - p.CurrentAbility) <= 3
+        var similar = candidates.Where(x => !ReferenceEquals(x, p) && x.DisplayAskingPrice is > 0 && Math.Abs(x.CurrentAbility - p.CurrentAbility) <= 3
                                      && Math.Abs(x.PotentialAbility - p.PotentialAbility) <= 10
                                      && (age is null || x.Age is null || Math.Abs(x.Age.Value - age.Value) <= 2))
             .Select(x => x.DisplayAskingPrice!.Value).OrderBy(x => x).ToList();
-        if (similar.Count < 5) return (null, "oyunda değer yok ve yeterince benzer oyuncu bulunamadı");
-        return (similar[similar.Count / 2], $"oyunda değer yok; benzer {similar.Count} oyuncunun oyundaki değerlerinin ortası");
+        return similar.Count < 5 ? (null, similar.Count) : (similar[similar.Count / 2], similar.Count);
     }
 
     void ShowSalesCenter()
