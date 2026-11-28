@@ -76,6 +76,7 @@ public sealed partial class MainWindow
         public List<FocusCustomTemplate> Templates { get; set; } = [];
         // Squad board starting point per player: "yyyy-MM-dd|CA|PA".
         public Dictionary<int, string> Baselines { get; set; } = [];
+        public List<string> RecentOpponents { get; set; } = [];
     }
 
     sealed class FocusShare

@@ -1,3 +1,4 @@
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -7,8 +8,8 @@ using Fm27Editor.Core.Players;
 namespace Fm27Editor.App;
 
 /// <summary>
-/// Asistan: rakip kadroyu özelliklerine göre inceler; zaaflar, güçlü yanlar, oyuncu talimatları, karşılaştırma ve antrenman odağı önerir.
-/// Fikstür, maç istatistikleri, rakibin taktiği ve antrenman takvimi editörden okunamadığı için diziliş elle seçilir ve öneriler oyunda elle uygulanır.
+/// Asistan: iki takımın ilk 11'ini (elle değiştirilebilir) özelliklerine göre karşılaştırır; zaaflar, güçlü yanlar, eşleşmeler,
+/// kadro ve taktik önerisi, duran top planı ve rakip oyuncu talimatları verir. Fikstür ve maç istatistikleri editörden okunamaz.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -19,27 +20,55 @@ public sealed partial class MainWindow
         public override string ToString() => $"{Name}  ({Count} oyuncu)";
     }
 
-    sealed record Formation(string Name, int Defence, int Midfield, int Attack)
+    sealed record Formation(string Name, PlayerPosition[] Slots)
     {
         public override string ToString() => Name;
     }
 
+    sealed record SquadPlayer(PlayerRecord Player, string? Injury)
+    {
+        public override string ToString() =>
+            $"{Player.DisplayName}  ·  CA {Player.CurrentAbility}  ·  {Player.PositionSummary}{(Injury is null ? "" : $"  ·  SAKAT ({Injury})")}";
+    }
+
+    sealed record Squad(List<(PlayerRecord Player, PlayerPosition Position)> Eleven, List<SquadPlayer> All);
+
+    const PlayerPosition GK = PlayerPosition.Goalkeeper, DL = PlayerPosition.DefenderLeft, DC = PlayerPosition.DefenderCentral,
+        DR = PlayerPosition.DefenderRight, DM = PlayerPosition.DefensiveMidfielder, ML = PlayerPosition.MidfielderLeft,
+        MC = PlayerPosition.MidfielderCentral, MR = PlayerPosition.MidfielderRight, AML = PlayerPosition.AttackingMidLeft,
+        AMC = PlayerPosition.AttackingMidCentral, AMR = PlayerPosition.AttackingMidRight, ST = PlayerPosition.Striker,
+        WBL = PlayerPosition.WingBackLeft, WBR = PlayerPosition.WingBackRight;
+
     static readonly Formation[] Formations =
     [
-        new("4-3-3", 4, 3, 3), new("4-2-3-1", 4, 5, 1), new("4-4-2", 4, 4, 2), new("4-1-4-1", 4, 5, 1),
-        new("3-5-2", 3, 5, 2), new("3-4-3", 3, 4, 3), new("5-3-2", 5, 3, 2), new("5-4-1", 5, 4, 1), new("4-4-1-1", 4, 5, 1),
+        new("4-3-3", [GK, DL, DC, DC, DR, DM, MC, MC, AML, ST, AMR]),
+        new("4-2-3-1", [GK, DL, DC, DC, DR, DM, DM, AML, AMC, AMR, ST]),
+        new("4-4-2", [GK, DL, DC, DC, DR, ML, MC, MC, MR, ST, ST]),
+        new("4-1-4-1", [GK, DL, DC, DC, DR, DM, ML, MC, MC, MR, ST]),
+        new("4-4-1-1", [GK, DL, DC, DC, DR, ML, MC, MC, MR, AMC, ST]),
+        new("4-3-1-2", [GK, DL, DC, DC, DR, DM, MC, MC, AMC, ST, ST]),
+        new("3-5-2", [GK, DC, DC, DC, WBL, MC, DM, MC, WBR, ST, ST]),
+        new("3-4-3", [GK, DC, DC, DC, ML, MC, MC, MR, AML, ST, AMR]),
+        new("5-3-2", [GK, WBL, DC, DC, DC, WBR, MC, DM, MC, ST, ST]),
+        new("5-4-1", [GK, WBL, DC, DC, DC, WBR, ML, MC, MC, MR, ST]),
     ];
+
+    // Who usually faces a player in this slot, best match first (the opponent's left is our right).
+    static readonly Dictionary<PlayerPosition, PlayerPosition[]> Opposite = new()
+    {
+        [DL] = [AMR, MR, WBR, ST], [DR] = [AML, ML, WBL, ST], [WBL] = [AMR, MR, WBR, DR], [WBR] = [AML, ML, WBL, DL],
+        [DC] = [ST, AMC], [DM] = [AMC, MC, ST], [MC] = [MC, DM, AMC], [ML] = [MR, WBR, DR, AMR], [MR] = [ML, WBL, DL, AML],
+        [AMC] = [DM, MC], [AML] = [DR, WBR, MR], [AMR] = [DL, WBL, ML], [ST] = [DC],
+    };
 
     static PlayerPosition BestPosition(PlayerRecord p) =>
         Enum.GetValues<PlayerPosition>().Where(x => (int)x < p.Positions.Length).MaxBy(x => p.Position(x));
 
     static Line LineOf(PlayerPosition position) => position switch
     {
-        PlayerPosition.Goalkeeper => Line.Goalkeeper,
-        PlayerPosition.DefenderLeft or PlayerPosition.DefenderCentral or PlayerPosition.DefenderRight
-            or PlayerPosition.WingBackLeft or PlayerPosition.WingBackRight => Line.Defence,
-        PlayerPosition.DefensiveMidfielder or PlayerPosition.MidfielderLeft or PlayerPosition.MidfielderCentral
-            or PlayerPosition.MidfielderRight => Line.Midfield,
+        GK => Line.Goalkeeper,
+        DL or DC or DR or WBL or WBR => Line.Defence,
+        DM or ML or MC or MR => Line.Midfield,
         _ => Line.Attack,
     };
 
@@ -48,42 +77,53 @@ public sealed partial class MainWindow
         Line.Goalkeeper => "Kaleci", Line.Defence => "Savunma", Line.Midfield => "Orta saha", _ => "Hücum",
     };
 
-    static bool IsFullBack(PlayerPosition p) => p is PlayerPosition.DefenderLeft or PlayerPosition.DefenderRight
-        or PlayerPosition.WingBackLeft or PlayerPosition.WingBackRight;
+    static bool IsFullBack(PlayerPosition p) => p is DL or DR or WBL or WBR;
 
-    static bool IsWide(PlayerPosition p) => p is PlayerPosition.MidfielderLeft or PlayerPosition.MidfielderRight
-        or PlayerPosition.AttackingMidLeft or PlayerPosition.AttackingMidRight;
+    static int Familiarity(PlayerRecord p, PlayerPosition slot) => (int)slot < p.Positions.Length ? p.Position(slot) : 0;
 
-    sealed record Squad(List<(PlayerRecord Player, PlayerPosition Position)> Eleven, List<PlayerRecord> All);
+    /// <summary>How well the player fits a slot: CA, minus a penalty for an unfamiliar position.</summary>
+    static double SlotScore(PlayerRecord p, PlayerPosition slot) => p.CurrentAbility - Math.Max(0, 18 - Familiarity(p, slot)) * 6;
 
-    /// <summary>The current players of a club, and an eleven by the formation: the highest CA per line.</summary>
-    Squad ReadSquad(ulong club, Formation formation)
+    List<SquadPlayer> ReadClubPlayers(ulong club)
     {
         var session = backend.Session;
-        var all = new List<PlayerRecord>();
+        var today = session.ReadGameDate();
+        var result = new List<SquadPlayer>();
         var seen = new HashSet<int>();
         foreach (var record in backend.Data?.Players ?? [])
         {
             if (record.Club?.Address != club || record.Id is not { } id || !seen.Add(id)) continue;
             var fresh = session.Players.Reload(record.Address);
-            all.Add(fresh is not null && fresh.Id == id ? fresh : record);
-        }
-        var eleven = new List<(PlayerRecord, PlayerPosition)>();
-        var used = new HashSet<int>();
-        void Take(Line line, int count)
-        {
-            foreach (var p in all.Where(p => !used.Contains(p.Id!.Value) && LineOf(BestPosition(p)) == line)
-                         .OrderByDescending(p => p.CurrentAbility).Take(count))
+            var p = fresh is not null && fresh.Id == id ? fresh : record;
+            string? injury = null;
+            try
             {
-                used.Add(p.Id!.Value);
-                eleven.Add((p, BestPosition(p)));
+                foreach (var i in session.ReadInjuries(p))
+                {
+                    if (i.Start is not { } start || today is not { } t) { injury ??= i.Name ?? "sakat"; continue; }
+                    int left = start.AddDays(i.MinimumDays).DayNumber - t.DayNumber;
+                    if (left > 0) injury = $"{i.Name ?? "sakat"}, ~{left} gün";
+                }
             }
+            catch (Exception) { }
+            result.Add(new SquadPlayer(p, injury));
         }
-        Take(Line.Goalkeeper, 1);
-        Take(Line.Defence, formation.Defence);
-        Take(Line.Midfield, formation.Midfield);
-        Take(Line.Attack, formation.Attack);
-        return new Squad(eleven, all);
+        return result.OrderByDescending(x => x.Player.CurrentAbility).ToList();
+    }
+
+    /// <summary>An eleven for the formation: slot by slot, the fittest player who is not injured.</summary>
+    static List<SquadPlayer?> AutoEleven(List<SquadPlayer> squad, Formation formation)
+    {
+        var used = new HashSet<int>();
+        var eleven = new List<SquadPlayer?>();
+        foreach (var slot in formation.Slots)
+        {
+            var pick = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (slot == GK) == (BestPosition(x.Player) == GK))
+                .OrderByDescending(x => SlotScore(x.Player, slot)).FirstOrDefault();
+            if (pick is not null) used.Add(pick.Player.Id!.Value);
+            eleven.Add(pick);
+        }
+        return eleven;
     }
 
     static double Avg(IEnumerable<(PlayerRecord Player, PlayerPosition Position)> players, params PlayerAttribute[] attributes)
@@ -92,23 +132,32 @@ public sealed partial class MainWindow
         return list.Count == 0 ? 0 : list.Average(x => attributes.Average(a => (double)x.Player.Attribute(a)));
     }
 
+    static double One(PlayerRecord p, params PlayerAttribute[] attributes) => attributes.Average(a => (double)p.Attribute(a));
+    static double Speed(PlayerRecord p) => One(p, PlayerAttribute.Pace, PlayerAttribute.Acceleration);
+    static double Air(PlayerRecord p) => One(p, PlayerAttribute.Heading, PlayerAttribute.JumpingReach);
+    static double AerialThreat(PlayerRecord p) => One(p, PlayerAttribute.Heading, PlayerAttribute.JumpingReach, PlayerAttribute.Strength, PlayerAttribute.Bravery) + (p.Height - 180) / 5.0;
+
     bool HasMove(PlayerRecord p, int bit) => focusMovesReader?.Invoke(p) is { } bits && ((bits >> bit) & 1) == 1;
 
-    static string Short(PlayerRecord p) => p.DisplayName;
+    static string BestRoleName(PlayerRecord p, PlayerPosition slot)
+    {
+        var role = RoleChoicesFor(p).Where(c => c.Role.Phase == PossessionPhase.InPossession && PhaseRoleRatings.Group(c.Position) == PhaseRoleRatings.Group(slot))
+            .Select(c => (c, Score: RoleScoreOf(c, p, null))).OrderByDescending(x => x.Score).FirstOrDefault();
+        return role.c is null ? "" : $"{RoleNameTr(role.c.Role.Id)} {role.Score:0}";
+    }
 
-    /// <summary>Weaknesses and strengths of an eleven, each with what to do about it.</summary>
     (List<string> Weak, List<string> Strong) TeamReport(Squad squad)
     {
         var weak = new List<string>();
         var strong = new List<string>();
         var xi = squad.Eleven;
-        var gk = xi.Where(x => x.Position == PlayerPosition.Goalkeeper).ToList();
+        var gk = xi.Where(x => x.Position == GK).ToList();
         var def = xi.Where(x => LineOf(x.Position) == Line.Defence).ToList();
-        var centre = def.Where(x => x.Position == PlayerPosition.DefenderCentral).ToList();
+        var centre = def.Where(x => x.Position == DC).ToList();
         var full = def.Where(x => IsFullBack(x.Position)).ToList();
         var mid = xi.Where(x => LineOf(x.Position) == Line.Midfield).ToList();
         var att = xi.Where(x => LineOf(x.Position) == Line.Attack).ToList();
-        string Names(IEnumerable<(PlayerRecord Player, PlayerPosition Position)> l) => string.Join(", ", l.Select(x => Short(x.Player)));
+        string Names(IEnumerable<(PlayerRecord Player, PlayerPosition Position)> l) => string.Join(", ", l.Select(x => x.Player.DisplayName));
 
         if (def.Count > 0)
         {
@@ -123,26 +172,26 @@ public sealed partial class MainWindow
             if (calm <= 10.5) weak.Add($"Savunma baskıda hata yapar (Soğukkanlılık/Karar ort. {calm:0.0}): önde pres ve yüksek baskı çizgisi.");
             double mark = Avg(centre.Count > 0 ? centre : def, PlayerAttribute.Marking, PlayerAttribute.Positioning, PlayerAttribute.Concentration);
             if (mark <= 11) weak.Add($"Savunma organizasyonu zayıf (Markaj/Pozisyon/Konsantrasyon ort. {mark:0.0}): ceza sahasına koşu yapan orta saha ve ikinci forvet etkili olur.");
-            else if (mark >= 15) strong.Add($"Savunma organizasyonu iyi (Markaj/Pozisyon/Konsantrasyon ort. {mark:0.0}): sabırlı top dolaştır, uzaktan şut fırsatlarını kollamak işe yarar.");
+            else if (mark >= 15) strong.Add($"Savunma organizasyonu iyi (Markaj/Pozisyon/Konsantrasyon ort. {mark:0.0}): sabırlı top dolaştır, uzaktan şut fırsatlarını kolla.");
             if (full.Count > 0)
             {
                 double fb = Avg(full, PlayerAttribute.Marking, PlayerAttribute.Positioning, PlayerAttribute.Tackling);
                 if (fb <= 11) weak.Add($"Bekler savunmada zayıf ({Names(full)}, ort. {fb:0.0}): kanat oyuncularını bire bire sok, bindiren bek kullan.");
-                double fbRun = Avg(full, PlayerAttribute.Stamina, PlayerAttribute.WorkRate);
-                if (fbRun >= 15) strong.Add($"Bekler çok koşar ({Names(full)}): hücuma çıktıklarında arkalarında boşluk kalır; kontra atakta kanatları kullan.");
+                if (Avg(full, PlayerAttribute.Stamina, PlayerAttribute.WorkRate) >= 15)
+                    strong.Add($"Bekler çok koşar ({Names(full)}): hücuma çıktıklarında arkalarında boşluk kalır; kontra atakta kanatları kullan.");
             }
         }
         if (mid.Count > 0)
         {
             double engine = Avg(mid, PlayerAttribute.Stamina, PlayerAttribute.WorkRate);
-            if (engine <= 11.5) weak.Add($"Orta saha çabuk yorulur (Dayanıklılık/Çalışkanlık ort. {engine:0.0}): tempolu oyna, ikinci yarı yeni ve dinç orta saha sok.");
+            if (engine <= 11.5) weak.Add($"Orta saha çabuk yorulur (Dayanıklılık/Çalışkanlık ort. {engine:0.0}): tempolu oyna, ikinci yarı dinç orta saha sok.");
             double pass = Avg(mid, PlayerAttribute.Passing, PlayerAttribute.Composure, PlayerAttribute.FirstTouch);
             if (pass <= 11) weak.Add($"Orta saha topla zayıf (Pas/Soğukkanlılık/İlk Kontrol ort. {pass:0.0}): orta sahada pres, top kazanınca hızlı geçiş.");
             else if (pass >= 15) strong.Add($"Orta saha topu iyi kullanır (ort. {pass:0.0}): oyun kurucularına yakın markaj, pas yollarını kapat.");
             double win = Avg(mid, PlayerAttribute.Tackling, PlayerAttribute.Anticipation, PlayerAttribute.Positioning);
-            if (win <= 10.5) weak.Add($"Orta saha savunmada zayıf (Top Kapma/Önsezi/Pozisyon ort. {win:0.0}): savunma ile orta saha arasındaki boşluğa 10 numara ve içe kat eden kanat.");
-            double strength = Avg(mid, PlayerAttribute.Strength, PlayerAttribute.Balance);
-            if (strength <= 10) weak.Add($"Orta saha fiziksel olarak zayıf (Güç/Denge ort. {strength:0.0}): güçlü orta saha oyuncularıyla ikili mücadeleye gir.");
+            if (win <= 10.5) weak.Add($"Orta saha savunmada zayıf (Top Kapma/Önsezi/Pozisyon ort. {win:0.0}): savunma önündeki boşluğa 10 numara ve içe kat eden kanat.");
+            if (Avg(mid, PlayerAttribute.Strength, PlayerAttribute.Balance) <= 10)
+                weak.Add("Orta saha fiziksel olarak zayıf: güçlü orta saha oyuncularıyla ikili mücadeleye gir.");
         }
         if (att.Count > 0)
         {
@@ -150,36 +199,40 @@ public sealed partial class MainWindow
             if (speed >= 15) strong.Add($"Hücum hattı hızlı (ort. {speed:0.0}): savunma çizgisini biraz geri çek, arkada boşluk bırakma.");
             double finish = Avg(att, PlayerAttribute.Finishing, PlayerAttribute.Composure);
             if (finish >= 15) strong.Add($"Bitiriciler etkili (Bitiricilik/Soğukkanlılık ort. {finish:0.0}): ceza sahası içinde boş adam bırakma.");
-            else if (finish <= 10.5) weak.Add($"Hücumda bitiricilik zayıf (ort. {finish:0.0}): savunmayı derin kurup pozisyon vermeyi göze alabilirsin.");
-            double aerial = Avg(att, PlayerAttribute.Heading, PlayerAttribute.JumpingReach);
-            if (aerial >= 15) strong.Add($"Forvetleri havada güçlü (ort. {aerial:0.0}): orta açılmasını engelle, kanat oyuncularına yakın baskı.");
+            else if (finish <= 10.5) weak.Add($"Hücumda bitiricilik zayıf (ort. {finish:0.0}): derin savunup pozisyon vermeyi göze alabilirsin.");
+            if (Avg(att, PlayerAttribute.Heading, PlayerAttribute.JumpingReach) >= 15)
+                strong.Add("Forvetleri havada güçlü: orta açılmasını engelle, kanat oyuncularına yakın baskı.");
             double press = Avg(att, PlayerAttribute.WorkRate, PlayerAttribute.Stamina);
-            if (press <= 10) weak.Add($"Forvetler pres yapmaz (Çalışkanlık/Dayanıklılık ort. {press:0.0}): stoperlerin rahatça topla çıkabilir, geriden oyun kur.");
+            if (press <= 10) weak.Add($"Forvetler pres yapmaz (Çalışkanlık/Dayanıklılık ort. {press:0.0}): geriden rahatça oyun kurabilirsin.");
         }
         foreach (var (p, _) in gk)
         {
             if (p.Attribute(PlayerAttribute.AerialReach) <= 11 || p.Attribute(PlayerAttribute.CommandOfArea) <= 11)
-                weak.Add($"Kaleci {Short(p)} hava toplarında zayıf: köşe vuruşlarında kaleciyi perdele, ceza sahasına yüksek orta.");
-            if (p.Attribute(PlayerAttribute.OneOnOnes) <= 11) weak.Add($"Kaleci {Short(p)} bire birde zayıf: ara paslarla bire bir pozisyon ara.");
-            if (p.Attribute(PlayerAttribute.Handling) <= 11) weak.Add($"Kaleci {Short(p)} topu tutamayabilir: uzaktan şut çek, dönen toplara koşu yap.");
-            if (p.Attribute(PlayerAttribute.Reflexes) >= 16) strong.Add($"Kaleci {Short(p)} refleksleri çok iyi: yakın mesafeden şut yerine plase ya da kaleciyi çalımlama.");
+                weak.Add($"Kaleci {p.DisplayName} hava toplarında zayıf: köşe vuruşlarında kaleciyi perdele, ceza sahasına yüksek orta.");
+            if (p.Attribute(PlayerAttribute.OneOnOnes) <= 11) weak.Add($"Kaleci {p.DisplayName} bire birde zayıf: ara paslarla bire bir pozisyon ara.");
+            if (p.Attribute(PlayerAttribute.Handling) <= 11) weak.Add($"Kaleci {p.DisplayName} topu tutamayabilir: uzaktan şut çek, dönen toplara koşu yap.");
+            if (p.Attribute(PlayerAttribute.Reflexes) >= 16) strong.Add($"Kaleci {p.DisplayName} refleksleri çok iyi: yakın mesafede plase ya da kaleciyi çalımlama.");
             if (p.Attribute(PlayerAttribute.Kicking) <= 10 && p.Attribute(PlayerAttribute.Passing) <= 10)
-                weak.Add($"Kaleci {Short(p)} ayakla zayıf: kale vuruşlarında ve geri paslarda kaleciye baskı.");
+                weak.Add($"Kaleci {p.DisplayName} ayakla zayıf: kale vuruşlarında ve geri paslarda kaleciye baskı.");
         }
-        double temper = xi.Count == 0 ? 10 : xi.Average(x => (double)x.Player.PersonalityValue(PersonalityAttribute.Temperament));
-        if (temper <= 9) weak.Add($"Takımın mizacı düşük (ort. {temper:0.0}): sert ve agresif oyna, kart görme ihtimalleri yüksek.");
-        double important = xi.Count == 0 ? 10 : xi.Average(x => (double)x.Player.Attribute(PlayerAttribute.ImportantMatches));
-        if (important <= 9) weak.Add($"Büyük maçlarda düşüş yaşayabilirler (Önemli Maçlar ort. {important:0.0}).");
+        if (xi.Count > 0)
+        {
+            double temper = xi.Average(x => (double)x.Player.PersonalityValue(PersonalityAttribute.Temperament));
+            if (temper <= 9) weak.Add($"Takımın mizacı düşük (ort. {temper:0.0}): sert ve agresif oyna, kart görebilirler.");
+            double important = xi.Average(x => (double)x.Player.Attribute(PlayerAttribute.ImportantMatches));
+            if (important <= 9) weak.Add($"Büyük maçlarda düşüş yaşayabilirler (Önemli Maçlar ort. {important:0.0}).");
+            double consistency = xi.Average(x => (double)x.Player.Attribute(PlayerAttribute.Consistency));
+            if (consistency <= 9) weak.Add($"İstikrarsız bir takım (İstikrar ort. {consistency:0.0}): kötü günlerine denk gelebilirsin, erken baskı kur.");
+        }
         return (weak, strong);
     }
 
-    /// <summary>Opposition instructions for the opponent's most dangerous players.</summary>
     List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> PlayerTips(Squad squad)
     {
         var result = new List<(PlayerRecord, PlayerPosition, List<string>)>();
         foreach (var (p, position) in squad.Eleven.OrderByDescending(x => x.Player.CurrentAbility))
         {
-            if (position == PlayerPosition.Goalkeeper) continue;
+            if (position == GK) continue;
             var tips = new List<string>();
             int left = p.Attribute(PlayerAttribute.LeftFoot), right = p.Attribute(PlayerAttribute.RightFoot);
             if (Math.Min(left, right) <= 8 && Math.Abs(left - right) >= 5)
@@ -193,13 +246,11 @@ public sealed partial class MainWindow
             if (LineOf(position) == Line.Attack && p.Attribute(PlayerAttribute.Finishing) >= 15)
                 tips.Add($"Ceza sahasında yakın markaj: bitiriciliği yüksek (Bitiricilik {p.Attribute(PlayerAttribute.Finishing)}).");
             if (p.Attribute(PlayerAttribute.Heading) >= 15 || p.Attribute(PlayerAttribute.JumpingReach) >= 16)
-                tips.Add($"Duran toplarda en iyi hava topu oyuncunla adam adama markaj (Kafa {p.Attribute(PlayerAttribute.Heading)}, Erişim {p.Attribute(PlayerAttribute.JumpingReach)}).");
+                tips.Add($"Duran toplarda adam adama markaj (Kafa {p.Attribute(PlayerAttribute.Heading)}, Erişim {p.Attribute(PlayerAttribute.JumpingReach)}).");
             if (p.Attribute(PlayerAttribute.Pace) >= 16 || p.Attribute(PlayerAttribute.Acceleration) >= 16)
                 tips.Add($"Arkasında alan bırakma: çok hızlı (Hız {p.Attribute(PlayerAttribute.Pace)}, Hızlanma {p.Attribute(PlayerAttribute.Acceleration)}).");
-            if (HasMove(p, 39) || HasMove(p, 57) || HasMove(p, 58))
-                tips.Add("İçe kat eder: içeriyi kapat, dışarı (çizgiye) yönlendir.");
-            if (HasMove(p, 13) || HasMove(p, 4))
-                tips.Add("Ofsayt çizgisini zorlar / kanallara koşar: savunma çizgisini iyi koru, derin oyna.");
+            if (HasMove(p, 39) || HasMove(p, 57) || HasMove(p, 58)) tips.Add("İçe kat eder: içeriyi kapat, dışarı (çizgiye) yönlendir.");
+            if (HasMove(p, 13) || HasMove(p, 4)) tips.Add("Ofsayt çizgisini zorlar / kanallara koşar: savunma çizgisini iyi koru.");
             if (p.Attribute(PlayerAttribute.Composure) <= 9 && LineOf(position) != Line.Attack)
                 tips.Add($"Baskı yap: topla soğukkanlı değil (Soğukkanlılık {p.Attribute(PlayerAttribute.Composure)}).");
             if (p.PersonalityValue(PersonalityAttribute.Temperament) <= 7 || p.Attribute(PlayerAttribute.Aggression) >= 17)
@@ -219,45 +270,154 @@ public sealed partial class MainWindow
             var b = theirs.Eleven.Where(x => LineOf(x.Position) == line).ToList();
             if (a.Count == 0 || b.Count == 0) continue;
             double caA = a.Average(x => (double)x.Player.CurrentAbility), caB = b.Average(x => (double)x.Player.CurrentAbility);
-            double speedA = Avg(a, PlayerAttribute.Pace, PlayerAttribute.Acceleration), speedB = Avg(b, PlayerAttribute.Pace, PlayerAttribute.Acceleration);
-            double airA = Avg(a, PlayerAttribute.Heading, PlayerAttribute.JumpingReach), airB = Avg(b, PlayerAttribute.Heading, PlayerAttribute.JumpingReach);
             string verdict = caA - caB >= 5 ? "üstünüz" : caB - caA >= 5 ? "rakip üstün" : "denk";
-            lines.Add($"{LineTr(line)}: CA {caA:0} - {caB:0} ({verdict}) · hız {speedA:0.0} - {speedB:0.0} · hava {airA:0.0} - {airB:0.0}");
-        }
-        var myAtt = mine.Eleven.Where(x => LineOf(x.Position) == Line.Attack).ToList();
-        var theirDef = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Defence).ToList();
-        if (myAtt.Count > 0 && theirDef.Count > 0)
-        {
-            double gap = Avg(myAtt, PlayerAttribute.Pace, PlayerAttribute.Acceleration) - Avg(theirDef, PlayerAttribute.Pace, PlayerAttribute.Acceleration);
-            if (gap >= 2) lines.Add($"Forvetlerin rakip savunmadan {gap:0.0} puan daha hızlı: derin koşu ve savunma arkasına top en büyük silahın.");
-            double air = Avg(myAtt, PlayerAttribute.Heading, PlayerAttribute.JumpingReach) - Avg(theirDef, PlayerAttribute.Heading, PlayerAttribute.JumpingReach);
-            if (air >= 2) lines.Add($"Forvetlerin havada rakip savunmadan {air:0.0} puan iyi: kanatlardan orta ve duran toplar.");
-        }
-        var myDef = mine.Eleven.Where(x => LineOf(x.Position) == Line.Defence).ToList();
-        var theirAtt = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Attack).ToList();
-        if (myDef.Count > 0 && theirAtt.Count > 0)
-        {
-            double gap = Avg(theirAtt, PlayerAttribute.Pace, PlayerAttribute.Acceleration) - Avg(myDef, PlayerAttribute.Pace, PlayerAttribute.Acceleration);
-            if (gap >= 2) lines.Add($"Dikkat: rakip forvetler savunmandan {gap:0.0} puan hızlı. Savunma çizgini geri çek, ofsayt tuzağına güvenme.");
+            lines.Add($"{LineTr(line)}: CA {caA:0} - {caB:0} ({verdict}) · hız {Avg(a, PlayerAttribute.Pace, PlayerAttribute.Acceleration):0.0} - {Avg(b, PlayerAttribute.Pace, PlayerAttribute.Acceleration):0.0} · hava {Avg(a, PlayerAttribute.Heading, PlayerAttribute.JumpingReach):0.0} - {Avg(b, PlayerAttribute.Heading, PlayerAttribute.JumpingReach):0.0}");
         }
         return lines;
     }
 
-    static List<string> TrainingFocus(List<string> weak, List<string> strong, List<string> comparison)
+    /// <summary>Each of our players against the opponent who usually faces him.</summary>
+    static List<(string Text, int Verdict)> Matchups(Squad mine, Squad theirs)
     {
-        var focus = new List<string>();
-        string all = string.Join(" ", weak.Concat(comparison));
-        string danger = string.Join(" ", strong.Concat(comparison));
-        if (all.Contains("orta") || all.Contains("duran top") || all.Contains("havada")) focus.Add("Duran toplar (hücum) ve orta çalışması");
-        if (all.Contains("derin koşu") || all.Contains("arkasına")) focus.Add("Hücum: savunma arkasına koşu ve ara pas");
-        if (all.Contains("pres") || all.Contains("baskı")) focus.Add("Önde pres ve top kazanma (taktik antrenmanı)");
-        if (all.Contains("yorulur") || all.Contains("tempolu")) focus.Add("Kondisyon / dayanıklılık, maç günü dinlenmesini dengele");
-        if (all.Contains("bire bir")) focus.Add("Bitiricilik ve bire bir");
-        if (danger.Contains("hızlı") || danger.Contains("çizgi")) focus.Add("Savunma organizasyonu ve savunma çizgisi");
-        if (danger.Contains("havada güçlü") || danger.Contains("Duran top")) focus.Add("Duran toplar (savunma)");
-        if (danger.Contains("oyun kurucu") || danger.Contains("topu iyi")) focus.Add("Pas yollarını kapatma / alan savunması");
-        if (focus.Count == 0) focus.Add("Belirgin bir zaaf yok: genel taktik antrenmanı ve maç hazırlığı");
-        return focus.Distinct().ToList();
+        var result = new List<(string, int)>();
+        foreach (var (p, slot) in mine.Eleven)
+        {
+            if (!Opposite.TryGetValue(slot, out var wanted)) continue;
+            var rival = wanted.SelectMany(w => theirs.Eleven.Where(x => x.Position == w)).Select(x => x.Player).FirstOrDefault();
+            if (rival is null) continue;
+            var notes = new List<string>();
+            int score = 0;
+            double speed = Speed(p) - Speed(rival);
+            if (Math.Abs(speed) >= 2.5) { notes.Add($"hız {(speed > 0 ? "+" : "")}{speed:0.0}"); score += Math.Sign(speed); }
+            double strength = p.Attribute(PlayerAttribute.Strength) - rival.Attribute(PlayerAttribute.Strength);
+            if (Math.Abs(strength) >= 3) { notes.Add($"güç {(strength > 0 ? "+" : "")}{strength:0}"); score += Math.Sign(strength); }
+            double air = Air(p) - Air(rival);
+            if (Math.Abs(air) >= 3 && (slot == DC || slot == ST)) { notes.Add($"hava {(air > 0 ? "+" : "")}{air:0.0}"); score += Math.Sign(air); }
+            double duel = LineOf(slot) == Line.Defence
+                ? One(p, PlayerAttribute.Marking, PlayerAttribute.Tackling, PlayerAttribute.Positioning) - One(rival, PlayerAttribute.Dribbling, PlayerAttribute.OffTheBall, PlayerAttribute.Technique)
+                : LineOf(slot) == Line.Attack
+                    ? One(p, PlayerAttribute.Dribbling, PlayerAttribute.OffTheBall, PlayerAttribute.Technique) - One(rival, PlayerAttribute.Marking, PlayerAttribute.Tackling, PlayerAttribute.Positioning)
+                    : One(p, PlayerAttribute.Passing, PlayerAttribute.Tackling, PlayerAttribute.WorkRate) - One(rival, PlayerAttribute.Passing, PlayerAttribute.Tackling, PlayerAttribute.WorkRate);
+            if (Math.Abs(duel) >= 2) { notes.Add($"{(LineOf(slot) == Line.Defence ? "savunma/çalım" : LineOf(slot) == Line.Attack ? "çalım/savunma" : "orta saha")} {(duel > 0 ? "+" : "")}{duel:0.0}"); score += Math.Sign(duel); }
+            string verdict = score >= 2 ? "AVANTAJ" : score <= -2 ? "RİSK" : "dengeli";
+            result.Add(($"{PositionTr(slot)}: {p.DisplayName} – {rival.DisplayName}  ·  {verdict}{(notes.Count > 0 ? "  (" + string.Join(", ", notes) + ")" : "")}", Math.Sign(score)));
+        }
+        return result;
+    }
+
+    /// <summary>For each slot, a player of ours who suits this opponent better than the one picked.</summary>
+    static List<string> SquadAdvice(Squad mine, Squad theirs)
+    {
+        var advice = new List<string>();
+        var theirDef = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Defence).ToList();
+        var theirAtt = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Attack).ToList();
+        bool slowDefence = theirDef.Count > 0 && Avg(theirDef, PlayerAttribute.Pace, PlayerAttribute.Acceleration) <= 12;
+        bool weakAirDefence = theirDef.Count > 0 && Avg(theirDef, PlayerAttribute.Heading, PlayerAttribute.JumpingReach) <= 12;
+        bool fastAttack = theirAtt.Count > 0 && Avg(theirAtt, PlayerAttribute.Pace, PlayerAttribute.Acceleration) >= 14;
+        bool airAttack = theirAtt.Count > 0 && Avg(theirAtt, PlayerAttribute.Heading, PlayerAttribute.JumpingReach) >= 14;
+        double Bonus(PlayerRecord p, PlayerPosition slot) => LineOf(slot) switch
+        {
+            Line.Attack => (slowDefence ? Speed(p) * 2 : 0) + (weakAirDefence && slot == ST ? Air(p) * 2 : 0),
+            Line.Defence => (fastAttack ? Speed(p) * 2 : 0) + (airAttack && slot == DC ? Air(p) * 2 : 0),
+            _ => 0,
+        };
+        var picked = mine.Eleven.Select(x => x.Player.Id).ToHashSet();
+        foreach (var (current, slot) in mine.Eleven)
+        {
+            if (slot == GK) continue;
+            double now = SlotScore(current, slot) + Bonus(current, slot);
+            var better = mine.All.Where(x => x.Injury is null && !picked.Contains(x.Player.Id) && Familiarity(x.Player, slot) >= 13)
+                .Select(x => (x.Player, Score: SlotScore(x.Player, slot) + Bonus(x.Player, slot))).OrderByDescending(x => x.Score).FirstOrDefault();
+            if (better.Player is null || better.Score < now + 4) continue;
+            string why = LineOf(slot) == Line.Attack && slowDefence ? $"rakip savunma yavaş, hızı {Speed(better.Player):0.0}"
+                : LineOf(slot) == Line.Attack && weakAirDefence ? $"rakip havada zayıf, hava topu {Air(better.Player):0.0}"
+                : LineOf(slot) == Line.Defence && fastAttack ? $"rakip forvetler hızlı, hızı {Speed(better.Player):0.0}"
+                : LineOf(slot) == Line.Defence && airAttack ? $"rakip havada güçlü, hava topu {Air(better.Player):0.0}"
+                : "bu mevkide daha uygun";
+            advice.Add($"{PositionTr(slot)}: {current.DisplayName} yerine {better.Player.DisplayName} ({why}).");
+        }
+        var injured = mine.All.Where(x => x.Injury is not null).Select(x => $"{x.Player.DisplayName} ({x.Injury})").ToList();
+        if (injured.Count > 0) advice.Add($"Sakatlar: {string.Join(", ", injured)}.");
+        if (advice.Count == 0) advice.Add("Seçtiğin 11 bu rakibe uygun görünüyor.");
+        return advice;
+    }
+
+    static List<string> TacticAdvice(Squad mine, Squad theirs)
+    {
+        var advice = new List<string>();
+        var myDef = mine.Eleven.Where(x => LineOf(x.Position) == Line.Defence).ToList();
+        var theirAtt = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Attack).ToList();
+        var theirDef = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Defence).ToList();
+        var myAtt = mine.Eleven.Where(x => LineOf(x.Position) == Line.Attack).ToList();
+        var theirMid = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Midfield).ToList();
+        var myMid = mine.Eleven.Where(x => LineOf(x.Position) == Line.Midfield).ToList();
+        var theirFull = theirDef.Where(x => IsFullBack(x.Position)).ToList();
+
+        double ca = mine.Eleven.Count > 0 && theirs.Eleven.Count > 0
+            ? mine.Eleven.Average(x => (double)x.Player.CurrentAbility) - theirs.Eleven.Average(x => (double)x.Player.CurrentAbility) : 0;
+        advice.Add(ca >= 8 ? $"Zihniyet: hücumcu/pozitif. Takımın ortalamada {ca:0} CA güçlü, oyunu sen yönet."
+            : ca <= -8 ? $"Zihniyet: dengeli-temkinli ve kontra. Rakip ortalamada {-ca:0} CA güçlü; derin blok, hızlı geçiş."
+            : "Zihniyet: dengeli. Güçler yakın; maçı küçük farklar belirler.");
+
+        if (myDef.Count > 0 && theirAtt.Count > 0)
+        {
+            double gap = Avg(theirAtt, PlayerAttribute.Pace, PlayerAttribute.Acceleration) - Avg(myDef, PlayerAttribute.Pace, PlayerAttribute.Acceleration);
+            advice.Add(gap >= 2 ? $"Savunma çizgisi: daha derin. Rakip forvetler {gap:0.0} puan hızlı, arkada boşluk bırakma."
+                : gap <= -2 ? "Savunma çizgisi: daha yüksek. Savunman rakip forvetlerden hızlı, alanı daralt."
+                : "Savunma çizgisi: standart.");
+        }
+        if (theirDef.Count > 0)
+        {
+            double calm = Avg(theirDef.Concat(theirMid), PlayerAttribute.Composure, PlayerAttribute.Decisions, PlayerAttribute.Passing);
+            advice.Add(calm <= 11 ? $"Pres: yüksek ve yoğun. Rakibin savunma ve orta sahası topla zayıf (ort. {calm:0.0})."
+                : calm >= 14.5 ? $"Pres: orta blok. Rakip topu iyi kullanıyor (ort. {calm:0.0}); önde pres boşluk verir, pas yollarını kapat."
+                : "Pres: standart, fırsat oldukça önde bas.");
+        }
+        if (theirFull.Count > 0 && theirMid.Count > 0)
+        {
+            double flank = Avg(theirFull, PlayerAttribute.Marking, PlayerAttribute.Positioning, PlayerAttribute.Tackling);
+            double centre = Avg(theirMid, PlayerAttribute.Tackling, PlayerAttribute.Anticipation, PlayerAttribute.Positioning);
+            advice.Add(flank + 1 < centre ? $"Hücum yönü: kanatlar. Rakip bekler savunmada daha zayıf ({flank:0.0}), kanatlardan yüklen."
+                : centre + 1 < flank ? $"Hücum yönü: merkez. Rakip orta saha savunmada zayıf ({centre:0.0}), aradan ve merkezden oyna."
+                : "Hücum yönü: dengeli.");
+        }
+        if (myAtt.Count > 0 && theirDef.Count > 0)
+        {
+            double speed = Avg(myAtt, PlayerAttribute.Pace, PlayerAttribute.Acceleration) - Avg(theirDef, PlayerAttribute.Pace, PlayerAttribute.Acceleration);
+            double air = Avg(myAtt, PlayerAttribute.Heading, PlayerAttribute.JumpingReach) - Avg(theirDef, PlayerAttribute.Heading, PlayerAttribute.JumpingReach);
+            if (speed >= 2) advice.Add($"Pas stili: daha direkt, savunma arkasına top. Forvetlerin {speed:0.0} puan hızlı.");
+            if (air >= 2) advice.Add($"Orta: bol ve erken orta. Forvetlerin havada {air:0.0} puan üstün.");
+            if (speed < 2 && air < 2) advice.Add("Pas stili: kısa ve sabırlı; bireysel üstünlük az, kombinasyonla aç.");
+        }
+        if (theirMid.Count > 0 && myMid.Count > 0)
+        {
+            double engine = Avg(myMid, PlayerAttribute.Stamina, PlayerAttribute.WorkRate) - Avg(theirMid, PlayerAttribute.Stamina, PlayerAttribute.WorkRate);
+            advice.Add(engine >= 2 ? "Tempo: yüksek. Orta sahan rakipten daha dayanıklı, onları yor."
+                : engine <= -2 ? "Tempo: kontrollü. Rakip orta saha daha dayanıklı; topu tut, ikinci yarı oyuncu değiştir."
+                : "Tempo: standart.");
+        }
+        return advice;
+    }
+
+    static List<string> SetPiecePlan(Squad mine, Squad theirs)
+    {
+        var plan = new List<string>();
+        var ourAir = mine.Eleven.Where(x => x.Position != GK).Select(x => x.Player).OrderByDescending(AerialThreat).ToList();
+        var theirAir = theirs.Eleven.Where(x => x.Position != GK).Select(x => x.Player).OrderByDescending(AerialThreat).ToList();
+        if (ourAir.Count >= 3)
+            plan.Add($"Hücum duran toplarında kaleye git: {string.Join(", ", ourAir.Take(3).Select(p => $"{p.DisplayName} (Kafa {p.Attribute(PlayerAttribute.Heading)}, {p.Height} cm)"))}.");
+        var corner = mine.Eleven.Select(x => x.Player).Where(p => !ourAir.Take(3).Contains(p)).OrderByDescending(p => p.Attribute(PlayerAttribute.Corners)).FirstOrDefault();
+        if (corner is not null) plan.Add($"Korner: {corner.DisplayName} (Korner {corner.Attribute(PlayerAttribute.Corners)}).");
+        var freeKick = mine.Eleven.Select(x => x.Player).OrderByDescending(p => p.Attribute(PlayerAttribute.FreeKicks)).FirstOrDefault();
+        if (freeKick is not null) plan.Add($"Serbest vuruş: {freeKick.DisplayName} (Serbest Vuruş {freeKick.Attribute(PlayerAttribute.FreeKicks)}).");
+        var penalty = mine.Eleven.Select(x => x.Player).OrderByDescending(p => p.Attribute(PlayerAttribute.PenaltyTaking) + p.Attribute(PlayerAttribute.Composure) / 2.0).FirstOrDefault();
+        if (penalty is not null) plan.Add($"Penaltı: {penalty.DisplayName} (Penaltı {penalty.Attribute(PlayerAttribute.PenaltyTaking)}, Soğukkanlılık {penalty.Attribute(PlayerAttribute.Composure)}).");
+        var markers = ourAir.Where(p => mine.Eleven.Any(x => x.Player == p && LineOf(x.Position) != Line.Attack)).ToList();
+        for (int i = 0; i < Math.Min(3, Math.Min(theirAir.Count, markers.Count)); i++)
+            plan.Add($"Savunma duran toplarında {theirAir[i].DisplayName} (Kafa {theirAir[i].Attribute(PlayerAttribute.Heading)}, {theirAir[i].Height} cm) → {markers[i].DisplayName} tutsun.");
+        var longThrow = theirs.Eleven.Select(x => x.Player).Where(p => p.Attribute(PlayerAttribute.LongThrows) >= 15).ToList();
+        if (longThrow.Count > 0) plan.Add($"Dikkat: {string.Join(", ", longThrow.Select(p => p.DisplayName))} uzun taç atar; taçlar da duran top gibi savunulmalı.");
+        return plan;
     }
 
     void ShowAssistant()
@@ -266,16 +426,156 @@ public sealed partial class MainWindow
         EnsureMovesReader();
         var clubs = data.Players.Where(p => p.Club is { Address: not 0 }).GroupBy(p => p.Club!.Address)
             .Select(g => new ClubChoice(g.Key, g.First().ClubName, g.Count())).OrderBy(c => c.Name, StringComparer.CurrentCulture).ToList();
-        ulong? myClub = MyClubAddress();
 
         var mine = new ComboBox { ItemsSource = clubs, HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 420 };
-        mine.SelectedIndex = myClub is { } m ? clubs.FindIndex(c => c.Address == m) : -1;
+        mine.SelectedIndex = MyClubAddress() is { } m ? clubs.FindIndex(c => c.Address == m) : -1;
         var search = new TextBox { Watermark = "Rakip kulübü ara (en az 2 harf)" };
-        var found = new ListBox { Height = 260, Background = Brushes.Transparent };
+        var found = new ListBox { Height = 200, Background = Brushes.Transparent };
         var foundClubs = new List<ClubChoice>();
+        var recent = new WrapPanel();
         var myFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
         var theirFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
-        var note = new TextBox { Watermark = "Notların (rakip raporundan: dizilişi, oyun tarzı…)", AcceptsReturn = true, Height = 80, TextWrapping = TextWrapping.Wrap };
+        var note = new TextBox { Watermark = "Notların (rakip raporundan…)", AcceptsReturn = true, Height = 70, TextWrapping = TextWrapping.Wrap };
+
+        var lineups = new Grid { ColumnDefinitions = new ColumnDefinitions("*,16,*") };
+        var myBoxes = new List<ComboBox>();
+        var theirBoxes = new List<ComboBox>();
+        var mySlots = new List<PlayerPosition>();
+        var theirSlots = new List<PlayerPosition>();
+        var report = new StackPanel { Spacing = 0 };
+        var reportText = new StringBuilder();
+        ClubChoice? opponent = null;
+        Window? window = null;
+
+        void FillRecent()
+        {
+            recent.Children.Clear();
+            foreach (var name in Store().RecentOpponents.Take(8))
+            {
+                var club = clubs.FirstOrDefault(c => c.Name == name);
+                if (club is null) continue;
+                var b = new Button { Content = name, Margin = new Thickness(0, 0, 6, 6), FontSize = 12 };
+                b.Click += (_, _) => { search.Text = name; found.SelectedIndex = foundClubs.FindIndex(c => c.Address == club.Address); };
+                recent.Children.Add(b);
+            }
+        }
+
+        StackPanel Lineup(string title, ClubChoice club, Formation formation, List<ComboBox> boxes, List<PlayerPosition> slots)
+        {
+            var squad = ReadClubPlayers(club.Address);
+            var auto = AutoEleven(squad, formation);
+            boxes.Clear(); slots.Clear();
+            var panel = new StackPanel { Spacing = 4 };
+            panel.Children.Add(DevText(title, 14, UiKit.TextPrimary, true));
+            for (int i = 0; i < formation.Slots.Length; i++)
+            {
+                var slot = formation.Slots[i];
+                var box = new ComboBox { ItemsSource = squad, SelectedItem = auto[i], Width = 380, MaxDropDownHeight = 420, FontSize = 12 };
+                boxes.Add(box); slots.Add(slot);
+                var label = DevText(PositionTr(slot), 12, UiKit.TextMuted);
+                label.Width = 120;
+                panel.Children.Add(FocusRow(label, box));
+            }
+            return panel;
+        }
+
+        void LoadLineups()
+        {
+            lineups.Children.Clear();
+            if (mine.SelectedItem is not ClubChoice myClub || opponent is null) return;
+            var left = Lineup($"{myClub.Name} ({myFormation.SelectedItem})", myClub, (Formation)myFormation.SelectedItem!, myBoxes, mySlots);
+            var right = Lineup($"{opponent.Name} ({theirFormation.SelectedItem})", opponent, (Formation)theirFormation.SelectedItem!, theirBoxes, theirSlots);
+            Grid.SetColumn(right, 2);
+            lineups.Children.Add(left);
+            lineups.Children.Add(right);
+        }
+
+        Squad SquadFrom(List<ComboBox> boxes, List<PlayerPosition> slots)
+        {
+            var eleven = new List<(PlayerRecord Player, PlayerPosition Position)>();
+            var all = boxes.FirstOrDefault()?.ItemsSource as List<SquadPlayer> ?? [];
+            for (int i = 0; i < boxes.Count; i++)
+                if (boxes[i].SelectedItem is SquadPlayer sp && eleven.All(x => x.Player.Id != sp.Player.Id)) eleven.Add((sp.Player, slots[i]));
+            return new Squad(eleven, all);
+        }
+
+        Control Bullets(IEnumerable<string> items, IBrush color, string heading)
+        {
+            reportText.AppendLine().AppendLine(heading.ToUpperInvariant());
+            var panel = new StackPanel { Spacing = 4 };
+            foreach (var item in items)
+            {
+                panel.Children.Add(DevText("• " + item, 13, color));
+                reportText.AppendLine("- " + item);
+            }
+            return panel;
+        }
+
+        void AddCard(string title, IEnumerable<string> items, IBrush color, string empty)
+        {
+            var list = items.ToList();
+            report.Children.Add(DevCard(title, list.Count == 0 ? Bullets([empty], UiKit.TextMuted, title) : Bullets(list, color, title)));
+        }
+
+        void Analyze()
+        {
+            if (mine.SelectedItem is not ClubChoice myClub || opponent is null) { FocusSay("Kulübünü ve rakibi seç."); return; }
+            if (myBoxes.Count == 0 || theirBoxes.Count == 0) LoadLineups();
+            var my = SquadFrom(myBoxes, mySlots);
+            var their = SquadFrom(theirBoxes, theirSlots);
+            if (my.Eleven.Count < 7 || their.Eleven.Count < 7) { FocusSay("İlk 11'lerde en az 7 oyuncu seçili olmalı."); return; }
+            var (weak, strong) = TeamReport(their);
+            var (myWeak, _) = TeamReport(my);
+
+            report.Children.Clear();
+            reportText.Clear();
+            reportText.AppendLine($"{myClub.Name} – {opponent.Name}");
+            report.Children.Add(DevText($"{myClub.Name}  –  {opponent.Name}", 22, UiKit.TextPrimary, true));
+
+            var roles = their.Eleven.Where(x => x.Position != GK)
+                .Select(x => $"{PositionTr(x.Position)}: {x.Player.DisplayName} · CA {x.Player.CurrentAbility} · {BestRoleName(x.Player, x.Position)}").ToList();
+            AddCard("Rakip ilk 11 ve en uygun rolleri", roles, UiKit.TextSecondary, "-");
+            AddCard("Rakibin zaafları ve nasıl kullanılır", weak, DevGreen, "Belirgin bir zaaf bulunamadı.");
+            AddCard("Rakibin güçlü yanları ve önlemler", strong, DevAmber, "Öne çıkan bir güçlü yan yok.");
+            AddCard("Taktik önerisi", TacticAdvice(my, their), UiKit.TextPrimary, "-");
+
+            var matchups = Matchups(my, their);
+            var matchPanel = new StackPanel { Spacing = 4 };
+            reportText.AppendLine().AppendLine("EŞLEŞMELER");
+            foreach (var (text, verdict) in matchups)
+            {
+                matchPanel.Children.Add(DevText("• " + text, 13, verdict > 0 ? DevGreen : verdict < 0 ? UiKit.Brush("#EF4444") : UiKit.TextSecondary));
+                reportText.AppendLine("- " + text);
+            }
+            report.Children.Add(DevCard("Eşleşmeler (bizim oyuncu – karşısındaki rakip)", matchups.Count == 0 ? DevText("-", 13) : matchPanel));
+
+            AddCard("Kadro önerisi", SquadAdvice(my, their), UiKit.TextPrimary, "-");
+            AddCard("Duran top planı", SetPiecePlan(my, their), UiKit.TextSecondary, "-");
+
+            var tips = PlayerTips(their);
+            var tipPanel = new StackPanel { Spacing = 8 };
+            reportText.AppendLine().AppendLine("RAKİP OYUNCU TALİMATLARI");
+            foreach (var (p, position, list) in tips)
+            {
+                tipPanel.Children.Add(DevText($"{p.DisplayName}  ·  {PositionTr(position)}  ·  CA {p.CurrentAbility}", 13.5, UiKit.TextPrimary, true));
+                reportText.AppendLine($"{p.DisplayName} ({PositionTr(position)})");
+                var inner = new StackPanel { Spacing = 3 };
+                foreach (var t in list) { inner.Children.Add(DevText("• " + t, 13, UiKit.TextSecondary)); reportText.AppendLine("  - " + t); }
+                tipPanel.Children.Add(inner);
+            }
+            report.Children.Add(DevCard("Rakip oyunculara talimatlar (Rakip Talimatları ekranında uygula)", tips.Count == 0 ? DevText("Özel talimat gerektiren oyuncu yok.", 13) : tipPanel));
+            AddCard("Karşılaştırma (biz – rakip)", CompareSquads(my, their), UiKit.TextSecondary, "-");
+            if (myWeak.Count > 0) AddCard("Kendi takımının zaafları (rakip bunları kullanabilir)", myWeak, UiKit.TextMuted, "-");
+            if (!string.IsNullOrWhiteSpace(note.Text)) AddCard("Notların", [note.Text!], UiKit.TextSecondary, "-");
+
+            var recentList = Store().RecentOpponents;
+            recentList.Remove(opponent.Name);
+            recentList.Insert(0, opponent.Name);
+            if (recentList.Count > 12) recentList.RemoveRange(12, recentList.Count - 12);
+            SaveFocus();
+            FillRecent();
+            FocusSay($"Asistan: {opponent.Name} analizi hazır.");
+        }
 
         search.TextChanged += (_, _) =>
         {
@@ -283,69 +583,32 @@ public sealed partial class MainWindow
             foundClubs = text.Length < 2 ? new List<ClubChoice>() : clubs.Where(c => c.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Take(40).ToList();
             found.ItemsSource = foundClubs;
         };
-
-        var report = new StackPanel { Spacing = 0, Margin = new Thickness(16, 12) };
-        report.Children.Add(DevText("Rakip seç ve 'Analiz et'e bas.", 14, UiKit.TextMuted));
-
-        Control Bullets(IEnumerable<string> items, IBrush color)
+        found.SelectionChanged += (_, _) =>
         {
-            var panel = new StackPanel { Spacing = 4 };
-            foreach (var item in items) panel.Children.Add(DevText("• " + item, 13, color));
-            return panel;
-        }
-
-        Control ElevenView(Squad squad)
-        {
-            var panel = new StackPanel { Spacing = 2 };
-            foreach (var (p, position) in squad.Eleven)
-                panel.Children.Add(DevText($"{PositionTr(position)}: {p.DisplayName}  ·  CA {p.CurrentAbility}", 12.5, UiKit.TextSecondary));
-            return panel;
-        }
-
-        void Analyze()
-        {
-            if (mine.SelectedItem is not ClubChoice myChoice) { FocusSay("Kendi kulübünü seç."); return; }
-            if (found.SelectedIndex < 0 || found.SelectedIndex >= foundClubs.Count) { FocusSay("Rakip kulübü listeden seç."); return; }
-            var theirChoice = foundClubs[found.SelectedIndex];
-            var my = ReadSquad(myChoice.Address, (Formation)myFormation.SelectedItem!);
-            var their = ReadSquad(theirChoice.Address, (Formation)theirFormation.SelectedItem!);
-            var (weak, strong) = TeamReport(their);
-            var (myWeak, _) = TeamReport(my);
-            var tips = PlayerTips(their);
-            var compare = CompareSquads(my, their);
-            var training = TrainingFocus(weak, strong, compare);
-
+            if (found.SelectedIndex < 0 || found.SelectedIndex >= foundClubs.Count) return;
+            opponent = foundClubs[found.SelectedIndex];
+            LoadLineups();
             report.Children.Clear();
-            report.Children.Add(DevText($"{myChoice.Name}  –  {theirChoice.Name}", 22, UiKit.TextPrimary, true));
-            report.Children.Add(DevText($"Rakibin olası ilk 11'i ({theirFormation.SelectedItem}, en yüksek CA'lılar). Gerçek kadroyu oyundaki rakip raporundan kontrol et.", 12, UiKit.TextMuted));
-            var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,10,*"), Margin = new Thickness(0, 8, 0, 0) };
-            var left = DevCard($"{theirChoice.Name} ilk 11", ElevenView(their));
-            var right = DevCard($"{myChoice.Name} ilk 11", ElevenView(my));
-            Grid.SetColumn(right, 2);
-            columns.Children.Add(left); columns.Children.Add(right);
-            report.Children.Add(columns);
-            report.Children.Add(DevCard("Rakibin zaafları ve nasıl kullanılır", weak.Count == 0 ? DevText("Belirgin bir zaaf bulunamadı.", 13) : Bullets(weak, DevGreen)));
-            report.Children.Add(DevCard("Rakibin güçlü yanları ve önlemler", strong.Count == 0 ? DevText("Öne çıkan bir güçlü yan yok.", 13) : Bullets(strong, DevAmber)));
-            var tipPanel = new StackPanel { Spacing = 8 };
-            foreach (var (p, position, list) in tips)
-            {
-                tipPanel.Children.Add(DevText($"{p.DisplayName}  ·  {PositionTr(position)}  ·  CA {p.CurrentAbility}", 13.5, UiKit.TextPrimary, true));
-                tipPanel.Children.Add(Bullets(list, UiKit.TextSecondary));
-            }
-            report.Children.Add(DevCard("Rakip oyunculara talimatlar (Rakip Talimatları ekranında uygula)",
-                tips.Count == 0 ? DevText("Özel talimat gerektiren oyuncu yok.", 13) : tipPanel));
-            report.Children.Add(DevCard("Karşılaştırma (biz – rakip)", compare.Count == 0 ? DevText("Karşılaştırılacak veri yok.", 13) : Bullets(compare, UiKit.TextSecondary)));
-            report.Children.Add(DevCard("Bu maça hazırlık: antrenman odağı", Bullets(training, UiKit.TextSecondary)));
-            if (myWeak.Count > 0) report.Children.Add(DevCard("Kendi takımının zaafları (rakip bunları kullanabilir)", Bullets(myWeak, UiKit.TextMuted)));
-            if (!string.IsNullOrWhiteSpace(note.Text)) report.Children.Add(DevCard("Notların", DevText(note.Text!, 13)));
-            FocusSay($"Asistan: {theirChoice.Name} analizi hazır.");
-        }
+        };
+        myFormation.SelectionChanged += (_, _) => LoadLineups();
+        theirFormation.SelectionChanged += (_, _) => LoadLineups();
+        mine.SelectionChanged += (_, _) => LoadLineups();
 
-        var analyze = FocusButton("Analiz et", Analyze);
+        Button Wide(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
+        var analyze = Wide(FocusButton("Analiz et", Analyze));
         analyze.Classes.Add("accent");
-        analyze.HorizontalAlignment = HorizontalAlignment.Stretch;
-        analyze.HorizontalContentAlignment = HorizontalAlignment.Center;
-        found.DoubleTapped += (_, _) => Analyze();
+        var analyzeTop = FocusButton("Analiz et", Analyze);
+        analyzeTop.Classes.Add("accent");
+        var resetXi = FocusButton("İlk 11'leri yeniden öner", LoadLineups);
+        var copy = FocusButtonAsync("Raporu kopyala", async () =>
+        {
+            if (reportText.Length == 0) { FocusSay("Önce analiz et."); return; }
+            if (window is not null && TopLevel.GetTopLevel(window)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(reportText.ToString());
+                FocusSay("Rapor panoya kopyalandı.");
+            }
+        });
 
         var leftPanel = new StackPanel { Spacing = 8, Margin = new Thickness(12) };
         leftPanel.Children.Add(DevText("ASİSTAN", 15, DevPurple, true));
@@ -355,10 +618,16 @@ public sealed partial class MainWindow
         leftPanel.Children.Add(DevText("Rakip", 11.5, UiKit.TextMuted));
         leftPanel.Children.Add(search);
         leftPanel.Children.Add(found);
+        leftPanel.Children.Add(DevText("Son analizler", 11.5, UiKit.TextMuted));
+        leftPanel.Children.Add(recent);
         leftPanel.Children.Add(FocusRow(FocusLabel("Rakip dizilişi"), theirFormation));
         leftPanel.Children.Add(note);
         leftPanel.Children.Add(analyze);
-        leftPanel.Children.Add(DevText("Fikstür, maç istatistikleri ve antrenman takvimi editörden okunamaz; öneriler oyunda elle uygulanır.", 11.5, UiKit.TextMuted));
+        leftPanel.Children.Add(DevText("İlk 11'ler sağda; istediğin oyuncuyu değiştirip yeniden analiz et. Sakatlar otomatik çıkarılır.", 11.5, UiKit.TextMuted));
+
+        var rightPanel = new StackPanel { Spacing = 10, Margin = new Thickness(16, 12) };
+        rightPanel.Children.Add(DevCard("İlk 11'ler (değiştirebilirsin)", new StackPanel { Spacing = 8, Children = { lineups, FocusRow(analyzeTop, resetXi, copy) } }));
+        rightPanel.Children.Add(report);
 
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("320,*") };
         var leftBorder = new Border
@@ -366,14 +635,16 @@ public sealed partial class MainWindow
             Background = UiKit.SurfaceAlt, BorderBrush = UiKit.BorderSubtle, BorderThickness = new Thickness(0, 0, 1, 0),
             Child = new ScrollViewer { Content = leftPanel },
         };
-        var right = new ScrollViewer { Content = report };
+        var right = new ScrollViewer { Content = rightPanel };
         Grid.SetColumn(right, 1);
         root.Children.Add(leftBorder);
         root.Children.Add(right);
-        new Window
+        FillRecent();
+        window = new Window
         {
-            Title = "Asistan", Width = 1240, Height = 860, MinWidth = 900, MinHeight = 600,
+            Title = "Asistan", Width = 1360, Height = 900, MinWidth = 1000, MinHeight = 600,
             Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        }.Show(this);
+        };
+        window.Show(this);
     }
 }
