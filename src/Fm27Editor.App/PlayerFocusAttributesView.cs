@@ -43,9 +43,6 @@ public sealed partial class MainWindow
         // Traits the user picked, given in this order once development is finished.
         public List<int> TraitQueue { get; set; } = [];
         public string LastTraitDate { get; set; } = "";
-        // Position familiarity to train, "Position|Target" in order; +1 every few game days, no CA.
-        public List<string> PositionQueue { get; set; } = [];
-        public string LastPositionDate { get; set; } = "";
     }
 
     sealed class FocusCustomTemplate
@@ -76,7 +73,6 @@ public sealed partial class MainWindow
         public string AutoYouthSpeed { get; set; } = "2";
         public bool Traits { get; set; } = true;
         public int TraitDays { get; set; } = 45;
-        public int PositionDays { get; set; } = 14;
         public int TraitMax { get; set; } = 4;
     }
 
@@ -479,32 +475,6 @@ public sealed partial class MainWindow
     /// After the plan is finished (or the player is at his PA) a trait that suits his position, one at a time with a gap of
     /// some game days. Traits cost no CA. Returns true when the plan changed.
     /// </summary>
-    static (PlayerPosition Position, int Target)? ParsePositionTarget(string entry)
-    {
-        var parts = entry.Split('|');
-        return parts.Length == 2 && Enum.TryParse<PlayerPosition>(parts[0], out var pos) && int.TryParse(parts[1], out int t) ? (pos, Math.Clamp(t, 1, 20)) : null;
-    }
-
-    /// <summary>Raises the first unfinished position of the queue by one, every few game days, independent of CA.</summary>
-    bool FocusPositionTraining(PlayerRecord player, FocusPlan plan)
-    {
-        if (plan.PositionQueue.Count == 0 || backend.Session.ReadGameDate() is not { } today) return false;
-        if (DateOnly.TryParseExact(plan.LastPositionDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
-            && today.DayNumber - last.DayNumber < Math.Max(1, Store().Settings.PositionDays)) return false;
-        foreach (var entry in plan.PositionQueue)
-        {
-            if (ParsePositionTarget(entry) is not { } t || (int)t.Position >= player.Positions.Length) continue;
-            int current = player.Position(t.Position);
-            if (current >= t.Target) continue;
-            FocusWrite(player, "M:" + t.Position, current + 1);
-            plan.LastPositionDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            plan.LastGiven = $"{FocusName("M:" + t.Position)} → {current + 1}";
-            FocusSay($"Kariyer planı: {player.DisplayName} {FocusName("M:" + t.Position).Replace("Mevki: ", "")} yatkınlığı {current + 1}/20");
-            return true;
-        }
-        return false;
-    }
-
     bool FocusTrait(PlayerRecord player, FocusPlan plan)
     {
         var settings = Store().Settings;
@@ -595,7 +565,6 @@ public sealed partial class MainWindow
         }
         if (plan.Done >= plan.Steps.Count && plan.Steps.Count > 0) note = "Plan tamamlandı";
         changed |= FocusTrait(now, plan);
-        changed |= FocusPositionTraining(now, plan);
         if (note != plan.Note)
         {
             if (note == "Plan tamamlandı" || note.StartsWith("Koruma", StringComparison.Ordinal))
@@ -824,7 +793,6 @@ public sealed partial class MainWindow
         var youthSpeed = new TextBox { Text = s.AutoYouthSpeed, Width = 60 };
         var traits = new CheckBox { Content = "Gelişimi tamamlanan oyuncular Gelişim Merkezi'nde seçtiğin karakteristikleri kazansın (CA harcamaz)", IsChecked = s.Traits };
         var traitDays = new TextBox { Text = s.TraitDays.ToString(CultureInfo.InvariantCulture), Width = 60 };
-        var positionDays = new TextBox { Text = s.PositionDays.ToString(CultureInfo.InvariantCulture), Width = 60 };
 
 
         static double? Number(string? text) =>
@@ -852,8 +820,7 @@ public sealed partial class MainWindow
             if (!int.TryParse(traitDays.Text, out int tDays) || tDays < 1 || tDays > 365) { FocusSay("Karakteristik aralığı 1 ile 365 gün arasında olmalı."); return; }
 
             s.AutoYouth = autoYouth.IsChecked == true; s.AutoYouthMaxAge = yAge; s.AutoYouthMinPa = yPa; s.AutoYouthSpeed = ySpeed;
-            if (!int.TryParse(positionDays.Text, out int pDays) || pDays < 1 || pDays > 365) { FocusSay("Mevki çalışması aralığı 1 ile 365 gün arasında olmalı."); return; }
-            s.Traits = traits.IsChecked == true; s.TraitDays = tDays; s.PositionDays = pDays;
+            s.Traits = traits.IsChecked == true; s.TraitDays = tDays;
             SaveFocus();
             if (s.AgeRule) FocusAgeRule();
             FocusSay("Kariyer planı ayarları kaydedildi.");
@@ -870,7 +837,6 @@ public sealed partial class MainWindow
         content.Children.Add(ageRule);
         content.Children.Add(FocusRow(FocusLabel("Bu yaş ve üstü"), ageLimit, FocusLabel("hız"), oldSpeed, FocusLabel("olsun (1 = normal)")));
         content.Children.Add(FocusLabel("Yaş kuralı hız verilmiş bütün oyunculara uygulanır, kariyer planı olmayanlara da."));
-        content.Children.Add(FocusRow(FocusLabel("Mevki çalışması: her"), positionDays, FocusLabel("günde +1 yatkınlık (CA harcamaz)")));
         content.Children.Add(traits);
         content.Children.Add(FocusRow(FocusLabel("Seçtiğin karakteristiklerden her"), traitDays, FocusLabel("günde bir tane")));
         content.Children.Add(autoYouth);

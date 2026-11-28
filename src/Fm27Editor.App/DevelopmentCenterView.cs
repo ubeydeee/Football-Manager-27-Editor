@@ -482,12 +482,6 @@ public sealed partial class MainWindow
         var traitList = new ListBox { Height = 170, Background = UiKit.SurfaceAlt };
         var traitState = DevText("", 12.5, UiKit.TextMuted);
         Action? refreshTraits = null;
-        Action? refreshPositions = null;
-        var posPick = new ComboBox { Width = 220, MaxDropDownHeight = 420 };
-        var posTarget = new NumericUpDown { Minimum = 2, Maximum = 20, Value = 15, Increment = 1, FormatString = "0", Width = 70, ShowButtonSpinner = false };
-        ToolTip.SetTip(posTarget, "Hedef yatkınlık (1-20). Oyunda yaklaşık: 20 doğal, 15-19 iyi, 10-14 yeterli, 5-9 zayıf.");
-        var posList = new ListBox { Height = 140, Background = UiKit.SurfaceAlt };
-        var posState = DevText("", 12.5, UiKit.TextMuted);
 
         var detail = new StackPanel { Spacing = 0, Margin = new Thickness(16, 12), IsVisible = false };
         var empty = new StackPanel
@@ -647,7 +641,6 @@ public sealed partial class MainWindow
             FillChoices(p);
             FillAttributes(p);
             refreshTraits?.Invoke();
-            refreshPositions?.Invoke();
             UpdatePreview();
             if (roleFilledFor != id)
             {
@@ -1023,63 +1016,6 @@ public sealed partial class MainWindow
         traitBody.Children.Add(FocusRow(FocusButton("Yukarı", () => MoveTrait(-1)), FocusButton("Aşağı", () => MoveTrait(1)), removeTrait));
         traitBody.Children.Add(traitState);
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
-
-        // ---------- Mevki çalışması ----------
-        refreshPositions = () =>
-        {
-            if (selected is null || Plan() is not { } plan) return;
-            var p = selected;
-            int keep = posPick.SelectedIndex;
-            posPick.ItemsSource = Enum.GetValues<PlayerPosition>().Where(x => (int)x < p.Positions.Length)
-                .Select(x => new FocusChoice("M:" + x, $"{PositionTr(x)}  [{p.Position(x)}]")).ToList();
-            posPick.SelectedIndex = keep;
-            int sel = posList.SelectedIndex;
-            int nextIndex = plan.PositionQueue.FindIndex(e => ParsePositionTarget(e) is { } t && (int)t.Position < p.Positions.Length && p.Position(t.Position) < t.Target);
-            posList.ItemsSource = plan.PositionQueue.Select((e, i) =>
-            {
-                if (ParsePositionTarget(e) is not { } t) return e;
-                int now = (int)t.Position < p.Positions.Length ? p.Position(t.Position) : 0;
-                string mark = now >= t.Target ? "✓" : i == nextIndex ? "►" : "•";
-                return $"{mark} {PositionTr(t.Position)}  {now} → {t.Target}";
-            }).ToList();
-            if (sel < plan.PositionQueue.Count) posList.SelectedIndex = sel;
-            int days = Store().Settings.PositionDays;
-            posState.Text = plan.PositionQueue.Count == 0 ? "Liste boş."
-                : nextIndex < 0 ? "Listedeki mevkilerin hepsi hedefe ulaştı."
-                : $"Her {days} oyun gününde +1. Plan çalışırken ilerler (Başlat / Devam et), CA harcamaz.";
-        };
-        var addPosition = FocusButton("Ekle", () =>
-        {
-            if (Plan() is not { } plan || posPick.SelectedItem is not FocusChoice c) return;
-            var pos = c.Key[2..];
-            plan.PositionQueue.RemoveAll(e => e.StartsWith(pos + "|", StringComparison.Ordinal));
-            plan.PositionQueue.Add($"{pos}|{(int)(posTarget.Value ?? 15)}");
-            Changed();
-        });
-        var removePosition = FocusButton("Seçileni sil", () =>
-        {
-            if (Plan() is not { } plan) return;
-            int i = posList.SelectedIndex;
-            if (i < 0 || i >= plan.PositionQueue.Count) return;
-            plan.PositionQueue.RemoveAt(i);
-            Changed();
-        });
-        void MovePosition(int by)
-        {
-            if (Plan() is not { } plan) return;
-            int i = posList.SelectedIndex, j = i + by;
-            if (i < 0 || j < 0 || j >= plan.PositionQueue.Count) return;
-            (plan.PositionQueue[i], plan.PositionQueue[j]) = (plan.PositionQueue[j], plan.PositionQueue[i]);
-            Changed();
-            posList.SelectedIndex = j;
-        }
-        var posBody = new StackPanel { Spacing = 8 };
-        posBody.Children.Add(FocusRow(posPick, FocusLabel("Hedef"), posTarget, addPosition));
-        posBody.Children.Add(posList);
-        posBody.Children.Add(FocusRow(FocusButton("Yukarı", () => MovePosition(-1)), FocusButton("Aşağı", () => MovePosition(1)), removePosition));
-        posBody.Children.Add(posState);
-        posBody.Children.Add(DevText("Bir mevkideki bütün rollerin (Ayağı İyi Stoper, Kesici Stoper…) uygunluğu bu yatkınlıkla ve rolün özellikleriyle hesaplanır; oyun role özel ayrı bir yatkınlık tutmaz.", 11.5, UiKit.TextMuted));
-        detail.Children.Add(DevCard("Mevki çalışması (CA harcamaz)", posBody));
 
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
