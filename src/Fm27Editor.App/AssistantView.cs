@@ -457,6 +457,71 @@ public sealed partial class MainWindow
         return plan;
     }
 
+    /// <summary>The best FM27 role for the player in a slot and phase, scored by the bundled role catalog (0-100).</summary>
+    static (PhaseRole? Role, double Score) BestRoleAt(PlayerRecord p, PlayerPosition slot, PossessionPhase phase)
+    {
+        if (Catalog() is not { } catalog) return (null, 0);
+        int familiarity = Math.Clamp(Familiarity(p, slot), 1, 20);
+        PhaseRole? best = null;
+        double bestScore = 0;
+        foreach (var role in catalog.At(slot, phase))
+        {
+            double score = catalog.Score(p.RawAttributes, p.AttributeScale, slot, familiarity, role) ?? 0;
+            if (score > bestScore) { bestScore = score; best = role; }
+        }
+        return (best, bestScore);
+    }
+
+    sealed record FormationPlan(Formation Formation, List<(SquadPlayer? Player, PlayerPosition Slot)> Eleven, double Score, double Fit, List<string> Reasons);
+
+    /// <summary>
+    /// Scores a formation for our squad: the average fit of the best eleven (roles in and out of possession, familiarity)
+    /// plus a few points where the shape answers this opponent.
+    /// </summary>
+    FormationPlan ScoreFormation(List<SquadPlayer> squad, Formation formation, Squad theirs)
+    {
+        var eleven = AutoEleven(squad, formation);
+        double fit = 0;
+        int count = 0;
+        for (int i = 0; i < eleven.Count; i++)
+        {
+            if (eleven[i] is not { } sp) { fit -= 30; count++; continue; }
+            var inPos = BestRoleAt(sp.Player, formation.Slots[i], PossessionPhase.InPossession).Score;
+            var outPos = BestRoleAt(sp.Player, formation.Slots[i], PossessionPhase.OutOfPossession).Score;
+            fit += inPos * 0.6 + outPos * 0.4;
+            count++;
+        }
+        fit = count == 0 ? 0 : fit / count;
+        var reasons = new List<string>();
+        double bonus = 0;
+        int centreBacks = formation.Slots.Count(x => x == DC);
+        int holding = formation.Slots.Count(x => x == DM);
+        int midfield = formation.Slots.Count(x => LineOf(x) == Line.Midfield) + formation.Slots.Count(x => x == AMC);
+        int strikers = formation.Slots.Count(x => x == ST);
+        int wide = formation.Slots.Count(x => x is AML or AMR or ML or MR or WBL or WBR);
+        var theirAtt = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Attack).ToList();
+        var theirMid = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Midfield).ToList();
+        var theirDef = theirs.Eleven.Where(x => LineOf(x.Position) == Line.Defence).ToList();
+        int theirStrikers = theirs.Eleven.Count(x => x.Position == ST);
+        int theirMidCount = theirMid.Count + theirs.Eleven.Count(x => x.Position == AMC);
+        if (theirAtt.Count > 0 && Avg(theirAtt, PlayerAttribute.Pace, PlayerAttribute.Acceleration) >= 14 && centreBacks >= 3)
+        { bonus += 2; reasons.Add("3 stoper hızlı rakip hücuma karşı güvence verir"); }
+        if (theirStrikers >= 2 && centreBacks >= 3) { bonus += 1.5; reasons.Add("rakibin 2 forvetine karşı fazladan stoper"); }
+        if (theirStrikers <= 1 && centreBacks >= 3) { bonus -= 1; }
+        if (theirMid.Count > 0 && Avg(theirMid, PlayerAttribute.Passing, PlayerAttribute.Vision) >= 14 && holding >= 2)
+        { bonus += 2; reasons.Add("iki ön libero rakibin oyun kurucularını keser"); }
+        if (midfield >= theirMidCount + 1) { bonus += 1; reasons.Add("orta sahada sayısal üstünlük"); }
+        else if (midfield + 1 <= theirMidCount) { bonus -= 1.5; reasons.Add("orta sahada sayıca az kalırsın"); }
+        if (theirDef.Count > 0 && Avg(theirDef, PlayerAttribute.Pace, PlayerAttribute.Acceleration) <= 12 && (strikers >= 2 || wide >= 2))
+        { bonus += 1.5; reasons.Add("yavaş savunmaya karşı derin koşu yapan forvet/kanatlar"); }
+        var theirFull = theirDef.Where(x => IsFullBack(x.Position)).ToList();
+        if (theirFull.Count > 0 && Avg(theirFull, PlayerAttribute.Marking, PlayerAttribute.Positioning, PlayerAttribute.Tackling) <= 11.5 && wide >= 2)
+        { bonus += 1.5; reasons.Add("zayıf beklerin üstüne kanat oyuncuları"); }
+        if (eleven.Count(x => x is not null && Familiarity(x.Player, formation.Slots[eleven.IndexOf(x)]) < 13) is var misfits && misfits > 0)
+            reasons.Add($"{misfits} oyuncu alışık olmadığı mevkide");
+        return new FormationPlan(formation, eleven.Select((x, i) => (x, formation.Slots[i])).ToList(), fit + bonus, fit, reasons);
+    }
+
     void ShowAssistant()
     {
         if (backend.Data is not { } data) { FocusSay("Önce Load Game ile kariyeri yükle."); return; }
@@ -583,7 +648,68 @@ public sealed partial class MainWindow
             AddCard("Rakip ilk 11 ve en uygun rolleri", roles, UiKit.TextSecondary, "-");
             AddCard("Rakibin zaafları ve nasıl kullanılır", weak, DevGreen, "Belirgin bir zaaf bulunamadı.");
             AddCard("Rakibin güçlü yanları ve önlemler", strong, DevAmber, "Öne çıkan bir güçlü yan yok.");
-            AddCard("Taktik önerisi", TacticAdvice(my, their), UiKit.TextPrimary, "-");
+            // ---------- Önerilen taktik ----------
+            var squadMine = ReadClubPlayers(myClub.Address);
+            var plans = Formations.Select(f => ScoreFormation(squadMine, f, their)).OrderByDescending(x => x.Score).ToList();
+            var bestPlan = plans[0];
+            var tactic = new StackPanel { Spacing = 6 };
+            reportText.AppendLine().AppendLine("ÖNERİLEN TAKTİK");
+            tactic.Children.Add(DevText($"Diziliş: {bestPlan.Formation.Name}  ·  uyum {bestPlan.Fit:0.0}/100{(bestPlan.Reasons.Count > 0 ? "  ·  " + string.Join(", ", bestPlan.Reasons) : "")}", 15, DevGreen, true));
+            reportText.AppendLine($"Diziliş: {bestPlan.Formation.Name} (uyum {bestPlan.Fit:0.0}) {string.Join(", ", bestPlan.Reasons)}");
+            tactic.Children.Add(DevText("Alternatifler: " + string.Join("  ·  ", plans.Skip(1).Take(3).Select(x => $"{x.Formation.Name} ({x.Score:0.0})")), 12.5, UiKit.TextMuted));
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("150,230,*,*"), Margin = new Thickness(0, 6, 0, 0) };
+            int row = 0;
+            void Cell(string text, int column, IBrush color, bool bold = false)
+            {
+                var t = DevText(text, 12.5, color, bold);
+                t.Margin = new Thickness(0, 2, 8, 2);
+                Grid.SetRow(t, row); Grid.SetColumn(t, column);
+                grid.Children.Add(t);
+            }
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Cell("Mevki", 0, DevPurple, true); Cell("Oyuncu", 1, DevPurple, true); Cell("Topa sahipken rolü", 2, DevPurple, true); Cell("Top rakipteyken rolü", 3, DevPurple, true);
+            foreach (var (sp, slot) in bestPlan.Eleven)
+            {
+                row++;
+                grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                if (sp is null) { Cell(PositionTr(slot), 0, UiKit.TextMuted); Cell("uygun oyuncu yok", 1, UiKit.TextMuted); continue; }
+                var (inRole, inScore) = BestRoleAt(sp.Player, slot, PossessionPhase.InPossession);
+                var (outRole, outScore) = BestRoleAt(sp.Player, slot, PossessionPhase.OutOfPossession);
+                string inText = inRole is null ? "-" : $"{RoleNameTr(inRole.Id)} ({inScore:0})";
+                string outText = outRole is null ? "-" : $"{RoleNameTr(outRole.Id)} ({outScore:0})";
+                Cell(PositionTr(slot), 0, UiKit.TextMuted);
+                Cell($"{sp.Player.DisplayName} · {sp.Player.CurrentAbility}", 1, UiKit.TextPrimary);
+                Cell(inText, 2, UiKit.TextSecondary);
+                Cell(outText, 3, UiKit.TextSecondary);
+                reportText.AppendLine($"- {PositionTr(slot)}: {sp.Player.DisplayName} | topa sahipken {inText} | top rakipteyken {outText}");
+            }
+            tactic.Children.Add(grid);
+            var applyFormation = FocusButton($"{bestPlan.Formation.Name} dizilişini ilk 11'e uygula", () =>
+            {
+                myFormation.SelectedItem = bestPlan.Formation;
+                LoadLineups();
+                FocusSay($"İlk 11 {bestPlan.Formation.Name} dizilişine göre yeniden kuruldu. Değiştirdiysen tekrar Analiz et.");
+            });
+            tactic.Children.Add(applyFormation);
+            tactic.Children.Add(DevText("Takım talimatları (zihniyet, savunma çizgisi, pres, pas stili, tempo):", 13, UiKit.TextPrimary, true));
+            var general = TacticAdvice(my, their);
+            foreach (var g in general) tactic.Children.Add(DevText("• " + g, 13, UiKit.TextSecondary));
+            reportText.AppendLine("Takım talimatları:");
+            foreach (var g in general) reportText.AppendLine("- " + g);
+            report.Children.Add(DevCard("Önerilen taktik", tactic));
+
+            // ---------- Kadro derinliği ----------
+            var depth = new List<string>();
+            double BenchCa(Squad sq) => sq.All.Where(x => x.Injury is null && sq.Eleven.All(e => e.Player.Id != x.Player.Id))
+                .Select(x => (double)x.Player.CurrentAbility).OrderByDescending(x => x).Take(7).DefaultIfEmpty(0).Average();
+            double benchMine = BenchCa(my), benchTheirs = BenchCa(their);
+            depth.Add($"Yedeklerin ortalama CA'sı (en iyi 7): biz {benchMine:0} - rakip {benchTheirs:0}.");
+            depth.Add(benchMine >= benchTheirs + 5 ? "Yedeklerin daha güçlü: tempolu oyna, 60. dakikadan sonra değişikliklerle farkı aç."
+                : benchTheirs >= benchMine + 5 ? "Rakibin yedekleri daha güçlü: maçı erken koparmaya çalış, son dakikalarda dikkatli ol."
+                : "Yedek kalitesi yakın.");
+            var theirInjured = their.All.Where(x => x.Injury is not null).Select(x => $"{x.Player.DisplayName} ({x.Injury})").ToList();
+            if (theirInjured.Count > 0) depth.Add($"Rakibin sakatları: {string.Join(", ", theirInjured)}.");
+            AddCard("Kadro derinliği", depth, UiKit.TextSecondary, "-");
 
             var matchups = Matchups(my, their);
             var matchPanel = new StackPanel { Spacing = 4 };
