@@ -606,6 +606,61 @@ public sealed partial class MainWindow
         return (system, reasons, values);
     }
 
+    sealed record RoleItem(PhaseRole? Role, string Text)
+    {
+        public override string ToString() => Text;
+    }
+
+    static readonly HashSet<string> InsideWideRoles = ["InsideForward", "InsideWinger", "PlaymakingWinger"];
+    static readonly HashSet<string> TrueWideRoles = ["Winger", "WideForward", "WideMidfielder"];
+
+    static bool IsWideAttack(PlayerPosition p) => p is AML or AMR or ML or MR;
+
+    /// <summary>Adjusts team instructions to the in-possession roles chosen in the line-ups.</summary>
+    static void ApplyRoles(List<Instruction> list, Squad mine, Dictionary<int, PhaseRole> myRoles, Squad? theirs, Dictionary<int, PhaseRole>? theirRoles)
+    {
+        string? Get(string name) => list.FirstOrDefault(x => x.Name == name)?.Value;
+        void Set(string name, string value, string reason)
+        {
+            int i = list.FindIndex(x => x.Name == name);
+            if (i >= 0) list[i] = list[i] with { Value = value, Reason = reason };
+        }
+        string? RoleOf(PlayerRecord p, Dictionary<int, PhaseRole>? roles) => p.Id is { } id && roles is not null && roles.TryGetValue(id, out var r) ? r.Id : null;
+        var wide = mine.Eleven.Where(x => IsWideAttack(x.Position)).Select(x => RoleOf(x.Player, myRoles)).Where(x => x is not null).ToList();
+        int inside = wide.Count(x => InsideWideRoles.Contains(x!)), outside = wide.Count(x => TrueWideRoles.Contains(x!));
+        if (inside > 0 && inside >= outside)
+        {
+            const string why = "kanatların içe kat eden rollerde; genişliği bekler vermeli";
+            if (Get("Hücum Genişliği") is "Geniş Alan" or "Çok Geniş Alan") Set("Hücum Genişliği", "Standart", why);
+            if (Get("Orta Açış Şekli") is "Havadan Orta Yap") Set("Orta Açış Şekli", "Dengeli", why);
+            if (Get("Sabır") is "Fazla Bekletmeden Orta Aç") Set("Sabır", "Standart", why);
+            if (Get("Kalecinin Topu Oyuna Sokması") is "Kanatlar") Set("Kalecinin Topu Oyuna Sokması", "Dengeli", why);
+            if (Get("Destek Koşuları") is "Dengeli") Set("Destek Koşuları", "Her İki Kanat", "kanat forvetler içe kat edince bekler bindirsin");
+        }
+        else if (outside > 0)
+        {
+            const string why = "kanatların çizgide oynayan rollerde";
+            if (Get("Hücum Genişliği") is "Standart" or "Dar Alan") Set("Hücum Genişliği", "Geniş Alan", why);
+        }
+        var strikers = mine.Eleven.Where(x => x.Position == ST).Select(x => (x.Player, Role: RoleOf(x.Player, myRoles))).ToList();
+        if (strikers.FirstOrDefault(x => x.Role == "TargetForward") is { Player: not null } target)
+        {
+            if (Get("Kalecinin Topu Oyuna Sokması") is "Dengeli") Set("Kalecinin Topu Oyuna Sokması", "Pivot Santrafor", $"{target.Player.DisplayName} Pivot Santrafor rolünde");
+            if (Get("Orta Açış Şekli") is "Dengeli" && inside < outside + 1) Set("Orta Açış Şekli", "Havadan Orta Yap", $"{target.Player.DisplayName} Pivot Santrafor rolünde");
+        }
+        if (strikers.Any(x => x.Role is "ChannelForward" or "Poacher") && Get("Pas Karşılama") is "Dengeli")
+            Set("Pas Karşılama", "Koşu Yoluna Pas Yap", "forvetin derine koşan bir rolde");
+        if (strikers.Any(x => x.Role is "FalseNine" or "DeepLyingForward") && Get("Pas Anlayışı") is "Dikine Uzun Pas" or "İleri Şişir")
+            Set("Pas Anlayışı", "Standart", "forvetin geriye gelip oyuna katılan bir rolde, uzun top ona uymaz");
+        if (theirs is null || theirRoles is null) return;
+        var theirWide = theirs.Eleven.Where(x => IsWideAttack(x.Position)).Select(x => RoleOf(x.Player, theirRoles)).Where(x => x is not null).ToList();
+        int thInside = theirWide.Count(x => InsideWideRoles.Contains(x!)), thOutside = theirWide.Count(x => TrueWideRoles.Contains(x!));
+        if (thInside > thOutside && Get("Pres Odağı") is "Dengeli")
+            Set("Pres Odağı", "Rakibi Kanatlardan Oynamaya Zorla", "rakip kanatları içe kat eden rollerde, onları çizgiye it");
+        if (thOutside > thInside && Get("Rakibe Orta Fırsatı") is "Dengeli")
+            Set("Rakibe Orta Fırsatı", "Ortaları Engelle", "rakip kanatlar çizgide oynayıp orta yapan rollerde");
+    }
+
     static List<string> TacticAdvice(Squad mine, Squad theirs)
     {
         var advice = new List<string>();
@@ -769,6 +824,8 @@ public sealed partial class MainWindow
         var lineups = new Grid { ColumnDefinitions = new ColumnDefinitions("*,16,*") };
         var myBoxes = new List<ComboBox>();
         var theirBoxes = new List<ComboBox>();
+        var myRoleBoxes = new List<ComboBox>();
+        var theirRoleBoxes = new List<ComboBox>();
         var mySlots = new List<PlayerPosition>();
         var theirSlots = new List<PlayerPosition>();
         var report = new StackPanel { Spacing = 0 };
@@ -789,17 +846,17 @@ public sealed partial class MainWindow
             }
         }
 
-        StackPanel Lineup(string title, ClubChoice club, Formation formation, List<ComboBox> boxes, List<PlayerPosition> slots)
+        StackPanel Lineup(string title, ClubChoice club, Formation formation, List<ComboBox> boxes, List<PlayerPosition> slots, List<ComboBox> roleBoxes)
         {
             var squad = ReadClubPlayers(club.Address);
             var auto = AutoEleven(squad, formation);
-            boxes.Clear(); slots.Clear();
+            boxes.Clear(); slots.Clear(); roleBoxes.Clear();
             var panel = new StackPanel { Spacing = 4 };
             panel.Children.Add(DevText(title, 14, UiKit.TextPrimary, true));
             for (int i = 0; i < formation.Slots.Length; i++)
             {
                 var slot = formation.Slots[i];
-                var box = new ComboBox { ItemsSource = squad, SelectedItem = auto[i], Width = 360, MaxDropDownHeight = 420, FontSize = 12 };
+                var box = new ComboBox { ItemsSource = squad, SelectedItem = auto[i], Width = 300, MaxDropDownHeight = 420, FontSize = 12 };
                 boxes.Add(box); slots.Add(slot);
                 var positionBox = new ComboBox
                 {
@@ -808,11 +865,31 @@ public sealed partial class MainWindow
                 };
                 ToolTip.SetTip(positionBox, "Bu oyuncunun oynadığı mevki; dizilişi elle düzeltmek için değiştir.");
                 int index = i;
+                var roleBox = new ComboBox { Width = 210, FontSize = 12, MaxDropDownHeight = 420 };
+                ToolTip.SetTip(roleBox, "Topa sahipken rolü; otomatik = bu oyuncuya en uygun rol.");
+                roleBoxes.Add(roleBox);
+                void FillRoles()
+                {
+                    var p = (box.SelectedItem as SquadPlayer)?.Player;
+                    var at = slots[index];
+                    var items = new List<RoleItem> { new(null, "Rol: otomatik") };
+                    if (Catalog() is { } cat)
+                        foreach (var r in cat.At(at, PossessionPhase.InPossession))
+                        {
+                            double score = p is null ? 0 : cat.Score(p.RawAttributes, p.AttributeScale, at, Math.Clamp(Familiarity(p, at), 1, 20), r) ?? 0;
+                            items.Add(new RoleItem(r, $"{RoleNameTr(r.Id)} {score:0}"));
+                        }
+                    roleBox.ItemsSource = items;
+                    roleBox.SelectedIndex = 0;
+                }
+                FillRoles();
+                box.SelectionChanged += (_, _) => FillRoles();
                 positionBox.SelectionChanged += (_, _) =>
                 {
                     if (positionBox.SelectedIndex >= 0) slots[index] = (PlayerPosition)positionBox.SelectedIndex;
+                    FillRoles();
                 };
-                panel.Children.Add(FocusRow(positionBox, box));
+                panel.Children.Add(FocusRow(positionBox, box, roleBox));
             }
             return panel;
         }
@@ -821,8 +898,8 @@ public sealed partial class MainWindow
         {
             lineups.Children.Clear();
             if (mine.SelectedItem is not ClubChoice myClub || opponent is null) return;
-            var left = Lineup($"{myClub.Name} ({myFormation.SelectedItem})", myClub, (Formation)myFormation.SelectedItem!, myBoxes, mySlots);
-            var right = Lineup($"{opponent.Name} ({theirFormation.SelectedItem})", opponent, (Formation)theirFormation.SelectedItem!, theirBoxes, theirSlots);
+            var left = Lineup($"{myClub.Name} ({myFormation.SelectedItem})", myClub, (Formation)myFormation.SelectedItem!, myBoxes, mySlots, myRoleBoxes);
+            var right = Lineup($"{opponent.Name} ({theirFormation.SelectedItem})", opponent, (Formation)theirFormation.SelectedItem!, theirBoxes, theirSlots, theirRoleBoxes);
             Grid.SetColumn(right, 2);
             lineups.Children.Add(left);
             lineups.Children.Add(right);
@@ -835,6 +912,20 @@ public sealed partial class MainWindow
             for (int i = 0; i < boxes.Count; i++)
                 if (boxes[i].SelectedItem is SquadPlayer sp && eleven.All(x => x.Player.Id != sp.Player.Id)) eleven.Add((sp.Player, slots[i]));
             return new Squad(eleven, all);
+        }
+
+        // Player ID to the in-possession role: the one picked, or the best one for that slot.
+        Dictionary<int, PhaseRole> RolesFrom(List<ComboBox> boxes, List<ComboBox> roleBoxes, List<PlayerPosition> slots)
+        {
+            var roles = new Dictionary<int, PhaseRole>();
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                if (boxes[i].SelectedItem is not SquadPlayer sp || sp.Player.Id is not { } id) continue;
+                var picked = i < roleBoxes.Count ? (roleBoxes[i].SelectedItem as RoleItem)?.Role : null;
+                var role = picked ?? BestRoleAt(sp.Player, slots[i], PossessionPhase.InPossession).Role;
+                if (role is not null) roles[id] = role;
+            }
+            return roles;
         }
 
         Control Bullets(IEnumerable<string> items, IBrush color, string heading)
@@ -861,6 +952,8 @@ public sealed partial class MainWindow
             if (myBoxes.Count == 0 || theirBoxes.Count == 0) LoadLineups();
             var my = SquadFrom(myBoxes, mySlots);
             var their = SquadFrom(theirBoxes, theirSlots);
+            var myRoles = RolesFrom(myBoxes, myRoleBoxes, mySlots);
+            var theirRoles = RolesFrom(theirBoxes, theirRoleBoxes, theirSlots);
             if (my.Eleven.Count < 7 || their.Eleven.Count < 7) { FocusSay("İlk 11'lerde en az 7 oyuncu seçili olmalı."); return; }
             var (weak, strong) = TeamReport(their);
             var (myWeak, _) = TeamReport(my);
@@ -878,9 +971,19 @@ public sealed partial class MainWindow
             // ---------- Ana taktik ----------
             var squadMine = ReadClubPlayers(myClub.Address);
             var noOpponent = new Squad([], []);
-            var mainPlan = Formations.Select(f => ScoreFormation(squadMine, f, noOpponent)).OrderByDescending(x => x.Fit).First();
-            var mainSquad = new Squad(mainPlan.Eleven.Where(x => x.Player is not null).Select(x => (x.Player!.Player, x.Slot)).ToList(), squadMine);
-            var (system, systemReasons, mainValues) = MainTactic(mainSquad);
+            var bestShape = Formations.Select(f => ScoreFormation(squadMine, f, noOpponent)).OrderByDescending(x => x.Fit).First();
+            var myShape = (Formation)myFormation.SelectedItem!;
+            var userEleven = my.Eleven.Select(x => ((SquadPlayer?)new SquadPlayer(x.Player, null), x.Position)).ToList();
+            double userFit = my.Eleven.Count == 0 ? 0 : my.Eleven.Average(x =>
+            {
+                double inScore = x.Player.Id is { } id && myRoles.TryGetValue(id, out var r) && Catalog() is { } cat
+                    ? cat.Score(x.Player.RawAttributes, x.Player.AttributeScale, x.Position, Math.Clamp(Familiarity(x.Player, x.Position), 1, 20), r) ?? 0
+                    : BestRoleAt(x.Player, x.Position, PossessionPhase.InPossession).Score;
+                return inScore * 0.6 + BestRoleAt(x.Player, x.Position, PossessionPhase.OutOfPossession).Score * 0.4;
+            });
+            var mainPlan = new FormationPlan(myShape, userEleven, userFit, userFit, []);
+            var (system, systemReasons, mainValues) = MainTactic(my);
+            ApplyRoles(mainValues, my, myRoles, null, null);
 
             Control RolesTable(FormationPlan plan)
             {
@@ -901,6 +1004,11 @@ public sealed partial class MainWindow
                     grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
                     if (sp is null) { Cell(PositionTr(slot), 0, UiKit.TextMuted); Cell("uygun oyuncu yok", 1, UiKit.TextMuted); continue; }
                     var (inRole, inScore) = BestRoleAt(sp.Player, slot, PossessionPhase.InPossession);
+                    if (ReferenceEquals(plan, mainPlan) && sp.Player.Id is { } pid && myRoles.TryGetValue(pid, out var chosen) && Catalog() is { } catalog)
+                    {
+                        inRole = chosen;
+                        inScore = catalog.Score(sp.Player.RawAttributes, sp.Player.AttributeScale, slot, Math.Clamp(Familiarity(sp.Player, slot), 1, 20), chosen) ?? 0;
+                    }
                     var (outRole, outScore) = BestRoleAt(sp.Player, slot, PossessionPhase.OutOfPossession);
                     string inText = inRole is null ? "-" : $"{RoleNameTr(inRole.Id)} ({inScore:0})";
                     string outText = outRole is null ? "-" : $"{RoleNameTr(outRole.Id)} ({outScore:0})";
@@ -940,6 +1048,13 @@ public sealed partial class MainWindow
             main.Children.Add(DevText($"Oyun sistemi: {system}  ·  Zihniyet: {mentality}  ·  Diziliş: {mainPlan.Formation.Name} (uyum {mainPlan.Fit:0.0}/100)", 15, DevGreen, true));
             reportText.AppendLine($"Oyun sistemi: {system} · Zihniyet: {mentality} · Diziliş: {mainPlan.Formation.Name}");
             foreach (var r in systemReasons) { main.Children.Add(DevText(r, 12.5, UiKit.TextMuted)); reportText.AppendLine(r); }
+            main.Children.Add(DevText("Senin seçtiğin 11, diziliş ve rollerle hesaplandı.", 12.5, UiKit.TextMuted));
+            if (bestShape.Formation != myShape && bestShape.Fit >= userFit + 2)
+            {
+                string tip = $"Not: kadrona en uygun diziliş {bestShape.Formation.Name} görünüyor (uyum {bestShape.Fit:0.0}, seçtiğin {userFit:0.0}).";
+                main.Children.Add(DevText(tip, 12.5, DevAmber));
+                reportText.AppendLine(tip);
+            }
             main.Children.Add(DevText($"Oyunda: Oyun Sistemi listesinden '{system}' seç, zihniyeti '{mentality}' yap, sonra aşağıdaki değerleri kontrol et (oyunun hazır ayarı küçük farklar gösterebilir).", 12.5, UiKit.TextSecondary));
             main.Children.Add(RolesTable(mainPlan));
             foreach (var section in new[] { "Topa Sahipken", "Top Rakipteyken" })
@@ -950,13 +1065,13 @@ public sealed partial class MainWindow
                 foreach (var v in changed) reportText.AppendLine($"- {v.Name}: {v.Value}");
                 main.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Değer" } }.Concat(changed.Select(v => new[] { v.Name, v.Value })), "260,*"));
             }
-            var applyMain = FocusButton($"{mainPlan.Formation.Name} dizilişini ilk 11'e uygula", () =>
-            {
-                myFormation.SelectedItem = mainPlan.Formation;
-                LoadLineups();
-                FocusSay($"İlk 11 {mainPlan.Formation.Name} dizilişine göre yeniden kuruldu. Tekrar Analiz et.");
-            });
-            main.Children.Add(applyMain);
+            if (bestShape.Formation != myShape)
+                main.Children.Add(FocusButton($"{bestShape.Formation.Name} dizilişini dene", () =>
+                {
+                    myFormation.SelectedItem = bestShape.Formation;
+                    LoadLineups();
+                    FocusSay($"İlk 11 {bestShape.Formation.Name} dizilişine göre yeniden kuruldu. Tekrar Analiz et.");
+                }));
             report.Children.Add(DevCard("Ana taktik (sezon boyu)", main));
 
             // ---------- Bu maça özel ----------
@@ -984,6 +1099,7 @@ public sealed partial class MainWindow
                 }));
             }
             var matchValues = TeamInstructions(my, their);
+            ApplyRoles(matchValues, my, myRoles, their, theirRoles);
             var deltas = new List<string[]>();
             foreach (var ins in matchValues)
             {
