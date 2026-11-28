@@ -1015,9 +1015,8 @@ public sealed partial class MainWindow
         traitBody.Children.Add(traitList);
         traitBody.Children.Add(FocusRow(FocusButton("Yukarı", () => MoveTrait(-1)), FocusButton("Aşağı", () => MoveTrait(1)), removeTrait));
         traitBody.Children.Add(traitState);
-        detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
-
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
+        detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
 
         var leftPanel = new DockPanel { Margin = new Thickness(12), LastChildFill = true };

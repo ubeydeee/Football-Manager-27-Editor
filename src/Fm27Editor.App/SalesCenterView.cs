@@ -153,7 +153,7 @@ public sealed partial class MainWindow
                     var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 3, 12, 3) };
                     var left = new StackPanel { Spacing = 1 };
                     left.Children.Add(DevText(b.Club.DisplayName, 13.5, UiKit.TextPrimary, true));
-                    left.Children.Add(DevText($"kadro seviyesi CA {b.SquadLevel} · bu mevkideki en iyisi CA {b.BestAtPosition} · {need}{(b.Room ? "" : " · kadrosu dolu")}", 11.5, UiKit.TextMuted));
+                    left.Children.Add(DevText($"kadro seviyesi CA {b.SquadLevel} · bu mevkideki en iyisi CA {b.BestAtPosition} · {need}", 11.5, UiKit.TextMuted));
                     var right = DevText($"bütçe {budget}", 12.5, afford ? DevGreen : UiKit.Brush("#EF4444"), true);
                     Grid.SetColumn(right, 1);
                     row.Children.Add(left); row.Children.Add(right);
@@ -180,7 +180,6 @@ public sealed partial class MainWindow
                 long f = (long)(fee.Value ?? 0);
                 if (f > int.MaxValue) { FocusSay("Bedel çok yüksek."); return; }
                 if (strict.IsChecked == true && !(b.Budget is { } bud && bud >= f)) { FocusSay($"{b.Club.DisplayName} bu bedeli transfer bütçesiyle karşılayamıyor."); return; }
-                if (!b.Room) { FocusSay($"{b.Club.DisplayName} kadrosu dolu."); return; }
                 var fresh = session.Players.Reload(p.Address);
                 if (fresh is null || fresh.Id != p.Id) { FocusSay("Oyuncu yeniden okunamadı, Load Game yap."); return; }
                 try

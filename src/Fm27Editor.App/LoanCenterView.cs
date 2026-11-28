@@ -12,7 +12,7 @@ namespace Fm27Editor.App;
 /// </summary>
 public sealed partial class MainWindow
 {
-    sealed record LoanClub(ClubEntry Club, TeamEntry Team, int Training, int SquadLevel, int Rivals, int BestRival, string League, bool Starter, double Score);
+    sealed record LoanClub(ClubEntry Club, TeamEntry Team, int Training, int SquadLevel, int Rivals, int BestRival, string League, bool Starter, double Score, long? Reputation);
 
     // How many players a usual formation fields in each position: a player starts when fewer than this are better than him.
     static int StartingSlots(PlayerPosition p) => p switch { PlayerPosition.DefenderCentral or PlayerPosition.MidfielderCentral => 2, _ => 1 };
@@ -78,8 +78,11 @@ public sealed partial class MainWindow
                 try { training = (int)(session.ClubFields.Read(club.Address, ClubField.Training) ?? 0); } catch (Exception) { }
                 if (training < minTraining) continue;
                 string league = squad.GroupBy(x => x.DivisionName).OrderByDescending(g => g.Count()).First().Key;
-                double score = training * 3 + (level - p.CurrentAbility) * 0.6 + (starter ? 10 : -10 * (rivals.Count - slots + 1));
-                result.Add(new LoanClub(club, team, training, level, rivals.Count, rivals.FirstOrDefault(), league, starter, score));
+                long? reputation = null;
+                try { reputation = session.ClubFields.Read(club.Address, ClubField.TeamReputation); } catch (Exception) { }
+                // Facilities matter most, but a club's reputation and level guard against a facility value that looks off.
+                double score = training * 1.5 + (reputation ?? 0) / 500.0 + (level - p.CurrentAbility) * 0.6 + (starter ? 10 : -10 * (rivals.Count - slots + 1));
+                result.Add(new LoanClub(club, team, training, level, rivals.Count, rivals.FirstOrDefault(), league, starter, score, reputation));
             }
             return result.OrderByDescending(x => x.Score).Take(20).ToList();
         }
@@ -116,7 +119,7 @@ public sealed partial class MainWindow
                     var left = new StackPanel { Spacing = 1 };
                     left.Children.Add(DevText(c.Club.DisplayName, 13.5, UiKit.TextPrimary, true));
                     string rival = c.Rivals == 0 ? "mevkisinde ondan iyisi yok" : $"mevkisinde {c.Rivals} rakip (en iyisi CA {c.BestRival})";
-                    left.Children.Add(DevText($"{c.League} · kadro seviyesi CA {c.SquadLevel} · {rival}{(c.Team.HasRoom ? "" : " · kadrosu dolu")}", 11.5, UiKit.TextMuted));
+                    left.Children.Add(DevText($"{c.League} · kadro seviyesi CA {c.SquadLevel} · {rival}{(c.Reputation is { } rep ? $" · itibar {rep:N0}" : "")}", 11.5, UiKit.TextMuted));
                     var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Spacing = 2 };
                     right.Children.Add(DevText($"tesis {c.Training}/20 · {TrainingText(c.Training)}", 12.5, c.Training >= 15 ? DevGreen : UiKit.TextSecondary, true));
                     right.Children.Add(DevText(c.Starter ? "İLK 11" : "rotasyon", 11.5, c.Starter ? DevGreen : DevAmber, true));
