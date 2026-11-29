@@ -25,7 +25,7 @@ public sealed partial class MainWindow
     ];
 
     /// <summary>Morale (0-20) below which the day after a match starts with Team Bonding or Community Outreach.</summary>
-    const double LowMorale = 11;
+    const double TrainingLowMorale = 11;
 
     void ShowTrainingCenter()
     {
@@ -103,8 +103,8 @@ public sealed partial class MainWindow
             if (morale.Count > 0)
             {
                 double average = morale.Average();
-                bridge.WriteMood(average < LowMorale);
-                dataPanel.Children.Add(DevText($"Takım morali: {average.ToString("0.0", CultureInfo.CurrentCulture)} / 20 ({(average < LowMorale ? "düşük: maç sonrası kaynaşma" : "iyi")})", 12.5, UiKit.TextPrimary));
+                bridge.WriteMood(average < TrainingLowMorale);
+                dataPanel.Children.Add(DevText($"Takım morali: {average.ToString("0.0", CultureInfo.CurrentCulture)} / 20 ({(average < TrainingLowMorale ? "düşük: maç sonrası kaynaşma" : "iyi")})", 12.5, UiKit.TextPrimary));
             }
             else dataPanel.Children.Add(DevText("Moral okunamadı: iyi sayılıyor.", 12.5, DevAmber));
 
