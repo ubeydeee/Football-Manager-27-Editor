@@ -34,7 +34,13 @@ internal static class TrainingPluginBuilder
             if (!Directory.Exists(dir)) throw new InvalidOperationException($"Klasör yok: {dir}");
             foreach (var file in Directory.EnumerateFiles(dir, "*.dll"))
             {
-                try { references.Add(MetadataReference.CreateFromFile(file)); }
+                try
+                {
+                    // The folders also hold native DLLs (dobby, coreclr, msquic…); only managed assemblies can be references.
+                    using (var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(file)))
+                        if (!pe.HasMetadata) continue;
+                    references.Add(MetadataReference.CreateFromFile(file));
+                }
                 catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException) { }
             }
         }
