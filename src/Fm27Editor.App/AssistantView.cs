@@ -1403,6 +1403,21 @@ public sealed partial class MainWindow
         root.Children.Add(leftBorder);
         root.Children.Add(right);
         FillRecent();
+        // Sonraki rakip, antrenman eklentisinin topladığı fikstürden kendiliğinden seçilir.
+        if (MyClubAddress() is { } myAddress)
+        {
+            var nextSession = backend.Session;
+            var nextPlayers = data.Players.ToArray();
+            _ = Task.Run(() => NextOpponent(nextSession, nextSession.LoadClubs(nextPlayers), myAddress)).ContinueWith(task => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (task.IsFaulted || task.Result is not { } next || opponent is not null) return;
+                if (clubs.FirstOrDefault(c => c.Address == next.Club) is not { } choice) return;
+                search.Text = choice.Name;
+                int at = foundClubs.FindIndex(c => c.Address == choice.Address);
+                if (at >= 0) found.SelectedIndex = at;
+                FocusSay($"Asistan: sonraki maç {DateSetting.Format(next.Date)}, {choice.Name} ({(next.Home ? "iç saha" : "deplasman")}) seçildi.");
+            }));
+        }
         window = new Window
         {
             Title = "Asistan", Width = 1360, Height = 900, MinWidth = 1000, MinHeight = 600,

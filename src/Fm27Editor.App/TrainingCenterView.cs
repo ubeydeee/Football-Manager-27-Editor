@@ -110,38 +110,8 @@ public sealed partial class MainWindow
 
             // Rakipler
             var (myTeamId, fixtures) = bridge.ReadFixtures();
-            // The plugin sees the game's own team ids. Find where our team object (or club object) holds the id the plugin
-            // reported for us, then read the same place on every club; keep the place that names the most opponents.
             myTeamId ??= TeamId(team.Address);
-            var byTeamId = new Dictionary<int, ulong>();
-            if (myTeamId is { } ownId)
-            {
-                var opponentsSeen = fixtures.Select(f => f.HomeTeamId == ownId ? f.AwayTeamId : f.HomeTeamId).Distinct().ToList();
-                var best = (Hits: 0, Map: new Dictionary<int, ulong>());
-                var b = new byte[4];
-                foreach (bool onTeam in new[] { true, false })
-                {
-                    ulong own = onTeam ? team.Address : myClub;
-                    var block = new byte[0x400];
-                    if (own == 0 || !session.Memory.TryRead(own, block)) continue;
-                    // The game's ids carry a type tag in the top byte (0x18 for teams); objects may hold the bare index.
-                    int tag = ownId & ~0xFFFFFF, index = ownId & 0xFFFFFF;
-                    for (int off = 0; off + 4 <= block.Length; off += 4)
-                    {
-                        int v = BitConverter.ToInt32(block, off);
-                        if (v != ownId && v != index) continue;
-                        bool bare = v == index && v != ownId;
-                        var map = new Dictionary<int, ulong>();
-                        foreach (var c in clubs)
-                            foreach (ulong at in onTeam ? c.Teams.Select(t => t.Address) : new[] { c.Address })
-                                if (at != 0 && session.Memory.TryRead(at + (ulong)off, b))
-                                    map.TryAdd(bare ? BitConverter.ToInt32(b) & 0xFFFFFF | tag : BitConverter.ToInt32(b), c.Address);
-                        int hits = opponentsSeen.Count(map.ContainsKey);
-                        if (hits > best.Hits) best = (hits, map);
-                    }
-                }
-                if (best.Hits * 2 >= opponentsSeen.Count) byTeamId = best.Map;
-            }
+            var byTeamId = myTeamId is { } ownId ? FixtureTeamMap(session, clubs, myClub, team.Address, ownId, fixtures) : new Dictionary<int, ulong>();
             int mine = Level(myClub);
             if (session.ReadGameDate() is not { } today) { Say("Oyun tarihi okunamadı: önce Load Game ile kariyeri yeniden oku."); return false; }
             var levels = new List<(DateOnly, string)>();
@@ -257,5 +227,53 @@ public sealed partial class MainWindow
             try { SendData(); }
             catch (Exception ex) { Say(UserMessage.For(ex)); }
         }));
+    }
+
+    /// <summary>The game's team id (as the plugin reports it in fixtures) of every club. Finds where our own team object (or club
+    /// object) holds the id reported for us, then reads the same place on every club; the place naming the most opponents wins.
+    /// Empty when no place names at least half of them, so a wrong name is never shown.</summary>
+    static Dictionary<int, ulong> FixtureTeamMap(GameSession session, IReadOnlyList<ClubEntry> clubs, ulong myClub, ulong myTeam, int ownId,
+        IReadOnlyList<TrainingFixture> fixtures)
+    {
+        var opponentsSeen = fixtures.Select(f => f.HomeTeamId == ownId ? f.AwayTeamId : f.HomeTeamId).Distinct().ToList();
+        var best = (Hits: 0, Map: new Dictionary<int, ulong>());
+        var b = new byte[4];
+        // The game's ids carry a type tag in the top byte (0x18 for teams); objects may hold the bare index.
+        int tag = ownId & ~0xFFFFFF, index = ownId & 0xFFFFFF;
+        foreach (bool onTeam in new[] { true, false })
+        {
+            ulong own = onTeam ? myTeam : myClub;
+            var block = new byte[0x400];
+            if (own == 0 || !session.Memory.TryRead(own, block)) continue;
+            for (int off = 0; off + 4 <= block.Length; off += 4)
+            {
+                int v = BitConverter.ToInt32(block, off);
+                if (v != ownId && v != index) continue;
+                bool bare = v == index && v != ownId;
+                var map = new Dictionary<int, ulong>();
+                foreach (var c in clubs)
+                    foreach (ulong at in onTeam ? c.Teams.Select(t => t.Address) : new[] { c.Address })
+                        if (at != 0 && session.Memory.TryRead(at + (ulong)off, b))
+                            map.TryAdd(bare ? BitConverter.ToInt32(b) & 0xFFFFFF | tag : BitConverter.ToInt32(b), c.Address);
+                int hits = opponentsSeen.Count(map.ContainsKey);
+                if (hits > best.Hits) best = (hits, map);
+            }
+        }
+        return best.Hits * 2 >= opponentsSeen.Count && best.Hits > 0 ? best.Map : new Dictionary<int, ulong>();
+    }
+
+    /// <summary>The next match of our first team from the fixtures the plugin collected; null when unknown.</summary>
+    static (DateOnly Date, ulong Club, bool Home)? NextOpponent(GameSession session, IReadOnlyList<ClubEntry> clubs, ulong myClub)
+    {
+        if (TrainingBridge.For(session.Game) is not { } bridge || session.ReadGameDate() is not { } today) return null;
+        var club = clubs.FirstOrDefault(c => c.Address == myClub);
+        var team = club?.Teams.FirstOrDefault(t => t.IsFirstTeam) ?? club?.Teams.FirstOrDefault();
+        var (ownId, fixtures) = bridge.ReadFixtures();
+        if (team is null || ownId is not { } id) return null;
+        var next = fixtures.FirstOrDefault(f => f.Date >= today);
+        if (next is null) return null;
+        var map = FixtureTeamMap(session, clubs, myClub, team.Address, id, fixtures);
+        int opponent = next.HomeTeamId == id ? next.AwayTeamId : next.HomeTeamId;
+        return map.TryGetValue(opponent, out var opp) ? (next.Date, opp, next.HomeTeamId == id) : null;
     }
 }
