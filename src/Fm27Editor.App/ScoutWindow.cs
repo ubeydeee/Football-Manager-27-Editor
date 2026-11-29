@@ -89,6 +89,7 @@ public sealed partial class MainWindow
 
         readonly TextBlock status = new() { Foreground = UiKit.TextSecondary, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         readonly DataGrid grid = ToolGrid.Create();
+        DataGridColumn? similarityColumn, squadColumn, changesColumn;
         readonly StackPanel detail = new() { Spacing = 6, Margin = new Thickness(12) };
 
         readonly TextBox nameBox = Input("İsim");
@@ -172,7 +173,7 @@ public sealed partial class MainWindow
             top.Children.Add(title);
             top.Children.Add(status);
 
-            var body = new Grid { ColumnDefinitions = new ColumnDefinitions("*,360"), Margin = new Thickness(12, 0, 12, 12) };
+            var body = new Grid { ColumnDefinitions = new ColumnDefinitions("*,330"), Margin = new Thickness(12, 0, 12, 12) };
             Grid.SetColumn(grid, 0);
             body.Children.Add(grid);
             var detailView = new ScrollViewer { Content = UiKit.Card("Oyuncu", detail), Margin = new Thickness(8, 0, 0, 0) };
@@ -655,6 +656,7 @@ public sealed partial class MainWindow
             if (cts.IsCancellationRequested) return;
             rows = result.Rows.ToList();
             foreach (var row in rows) row.Changes = row.Player.Id is { } rid && changes.TryGetValue(rid, out var text) ? text : "";
+            ShowOptionalColumns(criteria, rows);
             ToolGrid.SetItems(grid, rows);
             string fit = criteria.SimilarTo is { } like ? $"{like.DisplayName} oyuncusuna benzerlik" : criteria.Weights.Count > 0 ? "özel ağırlıkların" : criteria.Role is { } r ? RoleNameTr(r.Id) : criteria.Position is { } p ? $"{PositionTr(p)} için en uygun rolü" : "her oyuncunun en iyi mevkisindeki en uygun rolü";
             status.Text = result.Matched == 0
@@ -676,15 +678,20 @@ public sealed partial class MainWindow
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("CA", r => r.Player.CurrentAbility.ToString(CultureInfo.InvariantCulture), 44, "Mevcut yetenek"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("PA", r => r.Player.PotentialAbility > 0 ? r.Player.PotentialAbility.ToString(CultureInfo.InvariantCulture) : "?", 44, "Potansiyel yetenek; ? = oyun henüz belirlemedi"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Rol", r => Num(r.Fit), 52, "Rol uyumu (0-100)"));
-            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Benzerlik", r => r.Similarity is { } v ? "%" + v.ToString("0", CultureInfo.InvariantCulture) : "", 70, "Seçtiğin oyuncunun özellik profiline benzerlik"));
+            grid.Columns.Add(similarityColumn = ToolGrid.Number<ScoutRow>("Benzerlik", r => r.Similarity is { } v ? "%" + v.ToString("0", CultureInfo.InvariantCulture) : "", 70, "Seçtiğin oyuncunun özellik profiline benzerlik"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Öneri", r => Num(r.Score), 56, "Öneri puanı: rol uyumu, potansiyel ve değerin hedefe göre ağırlıklı ortalaması"));
-            grid.Columns.Add(ToolGrid.Number<ScoutRow>("Kadroya göre", r => r.VsSquad is { } d ? (d >= 0 ? "+" : "") + Num(d) : "", 84, "Rol puanının kadrondaki bu mevkinin en iyisine farkı"));
+            grid.Columns.Add(squadColumn = ToolGrid.Number<ScoutRow>("Kadroya göre", r => r.VsSquad is { } d ? (d >= 0 ? "+" : "") + Num(d) : "", 84, "Rol puanının kadrondaki bu mevkinin en iyisine farkı"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Değer", r => r.Value is { } v ? SaleMoney(v) : "?", 74, "Oyunun değeri; yoksa benzer oyuncuların ortası", r => r.ValueSource));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Maaş", r => r.Player.Contract is { } c ? SaleMoney(c.Wage) : "", 66, "Haftalık maaş"));
             grid.Columns.Add(ToolGrid.Text<ScoutRow>("Sözleşme", r => r.Player.Contract?.Expires is { } e ? DateSetting.Format(e) : "", 86, "Sözleşme bitişi"));
             grid.Columns.Add(ToolGrid.Number<ScoutRow>("Madde", r => r.Contract?.ReleaseFee is { } f ? SaleMoney(f) : "", 70, "Serbest kalma maddesi (asgari bonservis)"));
-            grid.Columns.Add(ToolGrid.StarText<ScoutRow>("Değişim", r => r.Changes, 1.6, 90, "Kısa listedeki oyuncunun son bağlanıştan beri değişenleri", "#FACC15"));
+            grid.Columns.Add(changesColumn = ToolGrid.StarText<ScoutRow>("Değişim", r => r.Changes, 1.6, 90, "Kısa listedeki oyuncunun son bağlanıştan beri değişenleri", "#FACC15"));
             grid.Columns.Add(ToolGrid.StarText<ScoutRow>("Fırsat", r => r.BargainText, 2, 120, "Neden fırsat: serbest, ön sözleşme, satış listesi, ucuz madde, benzerlerinden ucuz", "#22C55E"));
+            // Fixed-width columns keep their width: when the window is too narrow the table scrolls sideways instead of
+            // squeezing values such as "£34,7M" down to "£3".
+            foreach (var column in grid.Columns)
+                if (column.Width.UnitType == DataGridLengthUnitType.Pixel) column.MinWidth = column.Width.Value;
+            ShowOptionalColumns(null, null);
             ToolGrid.EnableSort<ScoutRow>(grid, new Dictionary<string, Func<ScoutRow, IComparable?>>
             {
                 ["★"] = r => r.Shortlisted, ["Oyuncu"] = r => r.Player.DisplayName, ["Yaş"] = r => r.Age, ["Mevki"] = r => r.Player.PositionSummary,
@@ -695,6 +702,14 @@ public sealed partial class MainWindow
                 ["Madde"] = r => r.Contract?.ReleaseFee, ["Fırsat"] = r => r.Bargains.Count,
                 ["Benzerlik"] = r => r.Similarity, ["Değişim"] = r => r.Changes.Length > 0,
             });
+        }
+
+        /// <summary>Likeness, squad comparison and changes appear only when the search fills them, to leave room for the rest.</summary>
+        void ShowOptionalColumns(ScoutCriteria? criteria, IReadOnlyList<ScoutRow>? shown)
+        {
+            if (similarityColumn is not null) similarityColumn.IsVisible = criteria?.SimilarTo is not null;
+            if (squadColumn is not null) squadColumn.IsVisible = shown?.Any(r => r.VsSquad is not null) == true;
+            if (changesColumn is not null) changesColumn.IsVisible = shown?.Any(r => r.Changes.Length > 0) == true;
         }
 
         void ShowDetail(ScoutRow? row)
