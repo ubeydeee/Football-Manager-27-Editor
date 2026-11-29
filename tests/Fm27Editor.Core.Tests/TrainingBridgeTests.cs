@@ -1,0 +1,52 @@
+using Fm27Editor.Core.Game;
+using Fm27Editor.Core.Training;
+
+namespace Fm27Editor.Core.Tests;
+
+public class TrainingBridgeTests
+{
+    static TrainingBridge NewBridge(out string dir)
+    {
+        dir = Path.Combine(Path.GetTempPath(), "fm27-training-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "BepInEx"));
+        return TrainingBridge.For(new GameProcess(0, 0, 0, null), dir) ?? throw new InvalidOperationException("bridge");
+    }
+
+    [Fact]
+    public void Reads_the_fixtures_the_plugin_wrote()
+    {
+        var bridge = NewBridge(out string dir);
+        try
+        {
+            Directory.CreateDirectory(bridge.DataDirectory);
+            // Lines as the plugin wrote them on Game Pass 27.1.x, 29-11-2026. The game's training calendar showed a home match
+            // against Samsunspor on 21-11-2026 and an away match at Trabzonspor on 28-11-2026.
+            File.WriteAllLines(Path.Combine(bridge.DataDirectory, "fikstur.txt"),
+            [
+                "takim\t402654705",
+                "1037644\t402654713\t402654705\t2026-11-28",
+                "1037637\t402654705\t402654712\t2026-11-21",
+            ]);
+            var (team, fixtures) = bridge.ReadFixtures();
+            Assert.Equal(402654705, team);
+            Assert.Equal(2, fixtures.Count);
+            Assert.Equal(new TrainingFixture(new DateOnly(2026, 11, 21), 402654705, 402654712), fixtures[0]);
+            Assert.Equal(new DateOnly(2026, 11, 28), fixtures[1].Date);
+            Assert.Equal(402654705, fixtures[1].AwayTeamId);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Plan_request_is_one_command_line()
+    {
+        var bridge = NewBridge(out string dir);
+        try
+        {
+            bridge.RequestPlan(new DateOnly(2026, 11, 9), 7, apply: true);
+            Assert.True(bridge.CommandPending);
+            Assert.Equal(["otoplan 2026-11-09 7"], File.ReadAllLines(Path.Combine(bridge.DataDirectory, "komut.txt")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}
