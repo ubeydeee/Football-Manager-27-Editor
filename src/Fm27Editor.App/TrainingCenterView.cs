@@ -124,13 +124,18 @@ public sealed partial class MainWindow
                     ulong own = onTeam ? team.Address : myClub;
                     var block = new byte[0x400];
                     if (own == 0 || !session.Memory.TryRead(own, block)) continue;
+                    // The game's ids carry a type tag in the top byte (0x18 for teams); objects may hold the bare index.
+                    int tag = ownId & ~0xFFFFFF, index = ownId & 0xFFFFFF;
                     for (int off = 0; off + 4 <= block.Length; off += 4)
                     {
-                        if (BitConverter.ToInt32(block, off) != ownId) continue;
+                        int v = BitConverter.ToInt32(block, off);
+                        if (v != ownId && v != index) continue;
+                        bool bare = v == index && v != ownId;
                         var map = new Dictionary<int, ulong>();
                         foreach (var c in clubs)
                             foreach (ulong at in onTeam ? c.Teams.Select(t => t.Address) : new[] { c.Address })
-                                if (at != 0 && session.Memory.TryRead(at + (ulong)off, b)) map.TryAdd(BitConverter.ToInt32(b), c.Address);
+                                if (at != 0 && session.Memory.TryRead(at + (ulong)off, b))
+                                    map.TryAdd(bare ? BitConverter.ToInt32(b) & 0xFFFFFF | tag : BitConverter.ToInt32(b), c.Address);
                         int hits = opponentsSeen.Count(map.ContainsKey);
                         if (hits > best.Hits) best = (hits, map);
                     }
