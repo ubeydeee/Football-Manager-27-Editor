@@ -12,11 +12,12 @@ namespace Fm27Editor.App;
 /// </summary>
 internal static class TrainingPluginBuilder
 {
-    const string Resource = "Fm27Editor.App.GamePlugin.AntrenmanPlugin.cs";
+    // Not "*.cs.txt": MSBuild would read ".cs" as the Czech culture and move the file into a satellite assembly.
+    const string Resource = "Fm27Editor.App.GamePlugin.AntrenmanPlugin.txt";
 
     public static string Source()
     {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(Resource)
+        using var stream = typeof(TrainingPluginBuilder).Assembly.GetManifestResourceStream(Resource)
             ?? throw new InvalidOperationException("Eklenti kaynağı bulunamadı.");
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();

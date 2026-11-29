@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
-    <EmbeddedResource Include="GamePlugin\AntrenmanPlugin.cs.txt" LogicalName="Fm27Editor.App.GamePlugin.AntrenmanPlugin.cs" />
+    <EmbeddedResource Include="GamePlugin\AntrenmanPlugin.txt" LogicalName="Fm27Editor.App.GamePlugin.AntrenmanPlugin.txt" WithCulture="false" />
   </ItemGroup>
 
   <ItemGroup>

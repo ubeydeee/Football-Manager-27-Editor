@@ -110,10 +110,16 @@ public sealed partial class MainWindow
 
             // Rakipler
             var (myTeamId, fixtures) = bridge.ReadFixtures();
-            var byTeamId = new Dictionary<int, ulong>();
+            // The plugin sees the game's team ids; which editor value they match is picked by the most hits on the fixtures.
+            var maps = new List<Dictionary<int, ulong>> { new(), new(), new() };
             foreach (var c in clubs)
+            {
+                if (c.Id is { } cid) { maps[0].TryAdd(cid, c.Address); maps[1].TryAdd(cid | 0x18000000, c.Address); }
                 foreach (var t in c.Teams)
-                    if (TeamId(t.Address) is { } id) byTeamId.TryAdd(id, c.Address);
+                    if (TeamId(t.Address) is { } id) maps[2].TryAdd(id, c.Address);
+            }
+            var opponentsSeen = fixtures.SelectMany(f => new[] { f.HomeTeamId, f.AwayTeamId }).Distinct().ToList();
+            var byTeamId = maps.OrderByDescending(m => opponentsSeen.Count(m.ContainsKey)).First();
             myTeamId ??= TeamId(team.Address);
             int mine = Level(myClub);
             var today = session.ReadGameDate() ?? DateOnly.FromDateTime(DateTime.Today);
