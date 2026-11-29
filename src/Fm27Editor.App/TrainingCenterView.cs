@@ -138,7 +138,7 @@ public sealed partial class MainWindow
                 if (best.Hits * 2 >= opponentsSeen.Count) byTeamId = best.Map;
             }
             int mine = Level(myClub);
-            var today = session.ReadGameDate() ?? DateOnly.FromDateTime(DateTime.Today);
+            if (session.ReadGameDate() is not { } today) { Say("Oyun tarihi okunamadı: önce Load Game ile kariyeri yeniden oku."); return false; }
             var levels = new List<(DateOnly, string)>();
             fixturesPanel.Children.Clear();
             foreach (var f in fixtures.Where(f => f.Date >= today).Take(12))
@@ -197,8 +197,9 @@ public sealed partial class MainWindow
         {
             if (bridge is null) { Say("Oyun klasörü bulunamadı."); return; }
             if (!bridge.HasPlugin) { Say("Önce eklentiyi kur."); return; }
+            if (session.ReadGameDate() is not { } gameDate) { Say("Oyun tarihi okunamadı: önce Load Game ile kariyeri yeniden oku."); return; }
             if (!SendData()) return;
-            var start = (session.ReadGameDate() ?? DateOnly.FromDateTime(DateTime.Today)).AddDays(1);
+            var start = gameDate.AddDays(1);
             planBefore = bridge.PlanTime;
             bridge.RequestPlan(start, (days.SelectedIndex + 1) * 7, apply);
             waitingSince = DateTime.UtcNow;
