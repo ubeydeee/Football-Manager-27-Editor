@@ -194,4 +194,24 @@ public sealed class TrainingBridge
         catch { }
         return (at, values);
     }
+
+    /// <summary>Our eleven as the game's Team Structure screen shows it, read by the plugin: person number, position bits,
+    /// in-possession role bits, out-of-possession role bits, in slot order; empty when never read.</summary>
+    public IReadOnlyList<(long Person, long Position, ulong InPossessionRole, ulong OutOfPossessionRole)> ReadOwnEleven()
+    {
+        var path = Path.Combine(DataDirectory, "kadro.txt");
+        var rows = new List<(int Slot, long Person, long Position, ulong Ip, ulong Oop)>();
+        try
+        {
+            foreach (var l in File.ReadAllLines(path))
+            {
+                var p = l.Split('\t');
+                if (p.Length == 5 && long.TryParse(p[0], out var person) && long.TryParse(p[1], out var pos) && ulong.TryParse(p[2], out var ip)
+                    && ulong.TryParse(p[3], out var oop) && int.TryParse(p[4], out var slot))
+                    rows.Add((slot, person, pos, ip, oop));
+            }
+        }
+        catch { }
+        return rows.OrderBy(r => r.Slot).Select(r => (r.Person, r.Position, r.Ip, r.Oop)).ToList();
+    }
 }

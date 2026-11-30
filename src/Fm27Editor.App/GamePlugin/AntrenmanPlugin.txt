@@ -323,6 +323,22 @@ namespace FMAsistan
                             string dt = null; try { dt = tv.DataType?.Name; } catch {}
                             if (dt != null && dt.Contains("List")) {
                                 string d = Dump(tv, 0);
+                                if (d.Contains("1836210208=") && d.Contains("1668237639=")) {
+                                    // Our own eleven (Team Structure screen): position bits, in-possession role and
+                                    // out-of-possession role bits, person and slot for each player.
+                                    var rows = new List<string>();
+                                    foreach (var part in d.Split(new[] { "DynamicReference{1835167823=" }, StringSplitOptions.None).Skip(1)) {
+                                        string F(string key) { int a = part.IndexOf(key + "="); if (a < 0) return null; a += key.Length + 1; int b = part.IndexOfAny(new[] { ',', '}' }, a); return b < 0 ? null : part.Substring(a, b - a); }
+                                        int pa = part.IndexOf("1886157170=PersonReference("); if (pa < 0) continue;
+                                        int pk2 = part.IndexOf("1685218662:", pa); int pe = part.IndexOf(')', pk2);
+                                        string person = pk2 < 0 || pe < 0 ? null : part.Substring(pk2 + 11, pe - pk2 - 11);
+                                        string pos = F("1349481321"), ip = F("1836210208"), oop = F("1668237639"), slot = F("1414752632");
+                                        if (person != null && pos != null && ip != null && oop != null && slot != null) rows.Add($"{person}\t{pos}\t{ip}\t{oop}\t{slot}");
+                                    }
+                                    if (rows.Count == 11) {
+                                        try { File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "kadro.txt"), new[] { "# " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") }.Concat(rows)); } catch {}
+                                    }
+                                }
                                 if (d.Contains("1414752632=")) {
                                     var found = new Dictionary<long, long>();
                                     // "...1685218662:<person>), 1349481321=<bits>, 1414752632=..." for every player

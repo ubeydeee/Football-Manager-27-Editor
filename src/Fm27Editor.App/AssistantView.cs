@@ -109,6 +109,8 @@ public sealed partial class MainWindow
             if (record.Club?.Address != club || record.Id is not { } id || !seen.Add(id)) continue;
             var fresh = session.Players.Reload(record.Address);
             var p = fresh is not null && fresh.Id == id ? fresh : record;
+            // A player out on loan plays for the other club: he is not in this squad.
+            try { if (session.ReadCurrentLoan(p).Status == Fm27Editor.Core.Players.CurrentLoanStatus.Present) continue; } catch (Exception) { }
             string? injury = null;
             try
             {
@@ -156,6 +158,15 @@ public sealed partial class MainWindow
         }
         return eleven;
     }
+
+    /// <summary>Role bits of the game's Team Structure screen, read from our own tactic on 30-11-2026 (Game Pass 27.1.1) and
+    /// matched to the role short names the screen showed. Bits not listed here are not known yet; their slot stays on
+    /// "Rol: otomatik".</summary>
+    static readonly Dictionary<ulong, string> InPossessionRoleBits = new()
+    {
+        [1] = "Goalkeeper", [8] = "WingBack", [16777216] = "BallPlayingCentreBack", [16] = "DefensiveMidfielder",
+        [512] = "MidfieldPlaymaker", [32] = "CentralMidfielder", [134217728] = "InsideForward", [524288] = "Poacher",
+    };
 
     /// <summary>The editor position for the game's position bits (the low 16 bits; the high ones only say left or right).</summary>
     static PlayerPosition? GamePosition(long bits) => (bits & 0xFFFF) switch
@@ -1052,7 +1063,7 @@ public sealed partial class MainWindow
         bool pickingFormation = false;
         var note = new TextBox { Watermark = "Notların (rakip raporundan…)", AcceptsReturn = true, Height = 70, TextWrapping = TextWrapping.Wrap };
 
-        var lineups = new Grid { ColumnDefinitions = new ColumnDefinitions("*,16,*") };
+        var lineups = new Grid { RowDefinitions = new RowDefinitions("Auto,14,Auto") };
         var myBoxes = new List<ComboBox>();
         var theirBoxes = new List<ComboBox>();
         var myRoleBoxes = new List<ComboBox>();
@@ -1082,6 +1093,9 @@ public sealed partial class MainWindow
         {
             var squad = ReadClubPlayers(club.Address);
             if (saveKey is null && club.Address != MyClubAddress()) AddGameElevenPlayers(squad);
+            // My eleven as it stands in the game, when the plugin has read it and it fits this formation.
+            var gameOwn = club.Address == MyClubAddress() && !freshPlayers ? GameOwnEleven(squad) : null;
+            if (gameOwn is not null && !gameOwn.Select(x => x.Position).OrderBy(x => x).SequenceEqual(formation.Slots.OrderBy(x => x))) gameOwn = null;
             var auto = saveKey is null && club.Address != MyClubAddress() && GameOppositionEleven(squad) is { } onScreen
                 ? AutoEleven(squad, formation, onScreen, GameElevenPositions(squad))
                 : AutoEleven(squad, formation);
@@ -1098,7 +1112,23 @@ public sealed partial class MainWindow
                     saved.Add((id, position, parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null));
                 }
             var picks = new SquadPlayer?[formation.Slots.Length];
-            if (saved.Count > 0)
+            if (gameOwn is not null)
+            {
+                // Slot by slot, the game's player for that position, with his role from the game.
+                saved.Clear();
+                var left = gameOwn.ToList();
+                for (int i = 0; i < picks.Length; i++)
+                {
+                    int k = left.FindIndex(x => x.Position == formation.Slots[i]);
+                    if (k < 0) continue;
+                    picks[i] = left[k].Player;
+                    saved.Add((left[k].Player.Player.Id, left[k].Position, left[k].Role));
+                    left.RemoveAt(k);
+                }
+                if (saved.Count != picks.Length) { saved.Clear(); gameOwn = null; }
+            }
+            if (gameOwn is not null) { }
+            else if (saved.Count > 0)
             {
                 var used = new HashSet<int>();
                 if (!freshPlayers)
@@ -1179,6 +1209,18 @@ public sealed partial class MainWindow
         {
             lineups.Children.Clear();
             if (mine.SelectedItem is not ClubChoice myClub || opponent is null) return;
+            // My formation is the game's when the plugin has read my eleven from the Team Structure screen.
+            if (!pickingFormation && !freshPlayers && myClub.Address == MyClubAddress() && GameOwnEleven(ReadClubPlayers(myClub.Address)) is { } own)
+            {
+                var shape = own.Select(x => x.Position).OrderBy(x => x).ToList();
+                var match = Formations.FirstOrDefault(f => f.Slots.OrderBy(x => x).SequenceEqual(shape));
+                if (match is not null && !ReferenceEquals(match, myFormation.SelectedItem))
+                {
+                    pickingFormation = true;
+                    myFormation.SelectedItem = match;
+                    pickingFormation = false;
+                }
+            }
             var formation = (Formation)myFormation.SelectedItem!;
             string? key = myClub.Address == MyClubAddress() ? formation.Name : null;
             var left = Lineup($"{myClub.Name} ({formation})", myClub, formation, myBoxes, mySlots, myRoleBoxes, key, freshPlayers);
@@ -1204,7 +1246,7 @@ public sealed partial class MainWindow
                 }
             }
             var right = Lineup($"{opponent.Name} ({theirFormation.SelectedItem})", opponent, (Formation)theirFormation.SelectedItem!, theirBoxes, theirSlots, theirRoleBoxes);
-            Grid.SetColumn(right, 2);
+            Grid.SetRow(right, 2);
             lineups.Children.Add(left);
             lineups.Children.Add(right);
         }
@@ -1506,7 +1548,7 @@ public sealed partial class MainWindow
             LoadLineups();
             report.Children.Clear();
         };
-        myFormation.SelectionChanged += (_, _) => LoadLineups();
+        myFormation.SelectionChanged += (_, _) => { if (!pickingFormation) LoadLineups(); };
         theirFormation.SelectionChanged += (_, _) => { if (!pickingFormation) LoadLineups(); };
         mine.SelectionChanged += (_, _) => LoadLineups();
 
@@ -1692,6 +1734,44 @@ public sealed partial class MainWindow
             if (seen.Count == 0) return null;
             var ids = squad.Where(sp => sp.Player.Id is int && GamePersonId(sp.Player) is long g && seen.Contains(g)).Select(sp => sp.Player.Id!.Value).ToHashSet();
             return ids.Count >= 8 ? ids : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Our eleven as the game has it (Team Structure screen, read by the plugin): players found by the game's
+    /// person number (loaned-in players too), the game's position, and the in-possession role when its bits are known.</summary>
+    List<(SquadPlayer Player, PlayerPosition Position, string? Role)>? GameOwnEleven(List<SquadPlayer> squad)
+    {
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return null;
+            var rows = bridge.ReadOwnEleven();
+            if (rows.Count != 11) return null;
+            var byPerson = new Dictionary<long, SquadPlayer>();
+            foreach (var sp in squad) if (GamePersonId(sp.Player) is long g) byPerson[g] = sp;
+            var missing = rows.Select(r => r.Person).Where(g => !byPerson.ContainsKey(g)).ToHashSet();
+            if (missing.Count > 0)
+            {
+                if (!ReferenceEquals(personIndexSession, backend.Session)) { personIndexCache.Clear(); personIndexSession = backend.Session; }
+                foreach (var record in backend.Data?.Players ?? [])
+                {
+                    if (missing.All(personIndexCache.ContainsKey)) break;
+                    if (GamePersonId(record) is long g && missing.Contains(g)) personIndexCache[g] = record;
+                }
+                foreach (var g in missing)
+                    if (personIndexCache.TryGetValue(g, out var p))
+                    {
+                        var sp = new SquadPlayer(backend.Session.Players.Reload(p.Address) ?? p, null);
+                        squad.Add(sp); byPerson[g] = sp;
+                    }
+            }
+            var result = new List<(SquadPlayer, PlayerPosition, string?)>();
+            foreach (var r in rows)
+            {
+                if (!byPerson.TryGetValue(r.Person, out var sp) || GamePosition(r.Position) is not { } pos) return null;
+                result.Add((sp, pos, InPossessionRoleBits.TryGetValue(r.InPossessionRole, out var role) ? role : null));
+            }
+            return result;
         }
         catch { return null; }
     }
