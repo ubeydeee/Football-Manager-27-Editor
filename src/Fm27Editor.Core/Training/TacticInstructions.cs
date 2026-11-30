@@ -93,4 +93,38 @@ public static class TacticInstructions
         }
         return best;
     }
+
+    /// <summary>Lines up the in-possession labels and card icons (marked with '@' and the card name) in the order the game
+    /// sent them. Each run of icons takes, from the labels before it, the run of labels where most are options of their
+    /// card (the latest such run on a tie); only labels that are options of their card are kept.</summary>
+    public static Dictionary<string, string> AlignInPossession(IReadOnlyList<string> tokens)
+    {
+        var result = new Dictionary<string, string>();
+        var labels = new List<string>();
+        for (int i = 0; i < tokens.Count;)
+        {
+            if (!tokens[i].StartsWith('@')) { labels.Add(tokens[i]); i++; continue; }
+            var run = new List<string>();
+            while (i < tokens.Count && tokens[i].StartsWith('@')) { run.Add(tokens[i][1..]); i++; }
+            var window = labels.Skip(Math.Max(0, labels.Count - 30)).ToList();
+            Dictionary<string, string> best = new();
+            for (int start = 0; start + 1 <= window.Count; start++)
+            {
+                var got = new Dictionary<string, string>();
+                for (int k = 0; k < run.Count && start + k < window.Count; k++)
+                    if (Find(run[k], window[start + k]) is not null) got[run[k]] = window[start + k];
+                if (got.Count >= best.Count && got.Count > 0) best = got;
+            }
+            foreach (var kv in best) result[kv.Key] = kv.Value;
+            labels.Clear();
+        }
+        return result;
+    }
+
+    /// <summary>Whether the value is one of the card's options (exactly, after case folding).</summary>
+    public static bool IsOption(string name, string value)
+    {
+        var card = All.FirstOrDefault(x => x.Name == name);
+        return card.Options is not null && card.Options.Any(o => Norm(o) == Norm(value));
+    }
 }

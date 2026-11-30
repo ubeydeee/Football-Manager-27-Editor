@@ -252,6 +252,7 @@ namespace FMAsistan
                 if (count < 10) return;
                 var getItem = list.GetType().GetMethod("get_Item");
                 var labels = new List<string>();
+                var tokens = new List<string>(); int firstIcon = -1, lastIcon = -1;
                 bool changed = false, oopDone = false;
                 for (int i = 0; i < count; i++) {
                     var it = getItem.Invoke(list, new object[] { i });
@@ -268,7 +269,11 @@ namespace FMAsistan
                     if (v.StartsWith("tactic_icons-")) {
                         if (v.Contains("-in-possession-")) {
                             foreach (var (key, name) in IpIcons)
-                                if (v.Contains(key) && labels.Count > 0) { lock (Lock) TacticValues[name] = labels[labels.Count - 1]; changed = true; break; }
+                                if (v.Contains(key)) {
+                                    if (labels.Count > 0) lock (Lock) TacticValues[name] = labels[labels.Count - 1];
+                                    if (firstIcon < 0) firstIcon = tokens.Count;
+                                    tokens.Add("@" + name); lastIcon = tokens.Count; changed = true; break;
+                                }
                         } else if (!oopDone && v.Contains("out-of-possession-overview-line-of-engagement") && labels.Count > 0) {
                             // The order of this block is not fixed, so the raw labels go to the editor, which lines them up
                             // with the cards by their options.
@@ -277,7 +282,13 @@ namespace FMAsistan
                         }
                         continue;
                     }
-                    if (v.Any(char.IsLetter) && !v.Contains("Reference") && !v.StartsWith("[")) labels.Add(v);
+                    if (v.Any(char.IsLetter) && !v.Contains("Reference") && !v.StartsWith("[")) { labels.Add(v); tokens.Add(v.Replace("|", "/")); }
+                }
+                if (firstIcon >= 0) {
+                    // The labels and icons in their order: the cards' values sometimes come as one block before the
+                    // icons, so the editor lines them up by the cards' options.
+                    int from = Math.Max(0, firstIcon - 30);
+                    lock (Lock) TacticValues["#IPSEQ"] = string.Join("|", tokens.Skip(from).Take(lastIcon - from));
                 }
                 if (changed) {
                     var lines = new List<string> { "# " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") };

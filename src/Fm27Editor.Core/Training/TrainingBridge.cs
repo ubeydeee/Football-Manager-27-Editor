@@ -180,6 +180,7 @@ public sealed class TrainingBridge
         var path = Path.Combine(DataDirectory, "taktik.txt");
         var values = new Dictionary<string, string>();
         DateTime? at = null;
+        string? ipSeq = null;
         try
         {
             foreach (var l in File.ReadAllLines(path))
@@ -188,10 +189,12 @@ public sealed class TrainingBridge
                 var p = l.Split('\t');
                 if (p.Length != 2 || p[0].Length == 0) continue;
                 if (p[0] == "#OOP") foreach (var kv in TacticInstructions.AlignOutOfPossession(p[1].Split('|'))) values[kv.Key] = kv.Value;
-                else values[p[0]] = p[1];
+                else if (p[0] == "#IPSEQ") ipSeq = p[1];
+                else if (TacticInstructions.IsOption(p[0], p[1])) values[p[0]] = p[1];
             }
         }
         catch { }
+        if (ipSeq is not null) foreach (var kv in TacticInstructions.AlignInPossession(ipSeq.Split('|'))) values[kv.Key] = kv.Value;
         return (at, values);
     }
 

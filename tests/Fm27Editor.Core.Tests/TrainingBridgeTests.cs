@@ -79,4 +79,17 @@ public class TrainingBridgeTests
         Assert.Equal("Dengeli", got["Pres Odağı"]);
         Assert.Equal("Ortaları Engelle", got["Rakibe Orta Fırsatı"]);
     }
+
+    [Fact]
+    public void In_possession_labels_line_up_alternating_or_as_a_block()
+    {
+        var alternating = TacticInstructions.AlignInPossession(["Dikine Uzun Paslı", "@Pas Anlayışı", "Yüksek", "@Tempo"]);
+        Assert.Equal("Dikine Uzun Paslı", alternating["Pas Anlayışı"]);
+        Assert.Equal("Yüksek", alternating["Tempo"]);
+        var block = TacticInstructions.AlignInPossession(["Takım Oyunu", "Dikine Uzun Paslı", "Yüksek", "Geniş Alan", "Top Oyun İçinde Kalsın",
+            "@Pas Anlayışı", "@Tempo", "@Hücum Genişliği", "@Duran Top Kazanmaya Çalış"]);
+        Assert.Equal("Dikine Uzun Paslı", block["Pas Anlayışı"]);
+        Assert.Equal("Geniş Alan", block["Hücum Genişliği"]);
+        Assert.Equal("Top Oyun İçinde Kalsın", block["Duran Top Kazanmaya Çalış"]);
+    }
 }
