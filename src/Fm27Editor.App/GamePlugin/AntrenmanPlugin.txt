@@ -303,39 +303,49 @@ namespace FMAsistan
                 bool changed = false;
                 for (int i = 0; i < count; i++) {
                     var it = getItem.Invoke(list, new object[] { i });
-                    var tv = GetMember(it, "Item2") as TypedValue;
-                    if (tv == null || tv.IsNull) continue;
-                    string dt = null; try { dt = tv.DataType?.Name; } catch {}
-                    if (dt == null || !(dt.Contains("List") || dt.Contains("DynamicReference"))) continue;
-                    string shallow; try { shallow = Dump(tv, 0); } catch { continue; }
-                    if (!shallow.Contains("1349481322") && !shallow.Contains("909647904")) continue;
-                    string d; try { d = Dump(tv, -10); } catch { continue; }
-                    const string bk = "909647904=", nk = ", 909713440=";
-                    for (int at = d.IndexOf(bk); at >= 0; at = d.IndexOf(bk, at + 1)) {
-                        int b0 = at + bk.Length, e = d.IndexOf(',', b0); if (e < 0) break;
-                        if (string.CompareOrdinal(d, e, nk, 0, nk.Length) != 0) continue;
-                        int n0 = e + nk.Length, n1 = d.IndexOfAny(new[] { ',', '}' }, n0); if (n1 < 0) break;
-                        string bits = d.Substring(b0, e - b0), name = d.Substring(n0, n1 - n0);
-                        int start = d.LastIndexOf("{844321568=", at); if (start < 0) start = Math.Max(0, at - 400);
-                        string seg = d.Substring(start, at - start);
-                        int ph = seg.LastIndexOf("1265792339="), ab = seg.LastIndexOf("1466127682=");
-                        if (ph < 0) continue;
-                        string phase = seg.Substring(ph + 11).StartsWith("True") ? "TS" : "TR";
-                        string abbr = "";
-                        if (ab >= 0) { int a0 = ab + 11, a1 = seg.IndexOf(',', a0); abbr = a1 < 0 ? "" : seg.Substring(a0, a1 - a0); }
-                        string key = phase + "\t" + bits;
-                        lock (Lock) if (!RoleNames.ContainsKey(key)) { RoleNames[key] = abbr + "\t" + name; changed = true; }
-                    }
+                    changed |= ScanRoleValue(GetMember(it, "Item2") as TypedValue);
                 }
-                if (changed) {
-                    var path = Path.Combine(Path.GetDirectoryName(LogPath), "roller.txt");
-                    var all = new Dictionary<string, string>();
-                    try { foreach (var l in File.ReadAllLines(path)) { var p = l.Split('\t'); if (p.Length == 4) all[p[0] + "\t" + p[1]] = p[2] + "\t" + p[3]; } } catch {}
-                    lock (Lock) foreach (var kv in RoleNames) all[kv.Key] = kv.Value;
-                    File.WriteAllLines(path, all.Select(kv => kv.Key + "\t" + kv.Value));
-                    Write("ROL menusu: " + all.Count + " rol biliniyor");
-                }
+                if (changed) SaveRoleNames();
             } catch (Exception e) { Write("HATA rol " + e.GetType().Name + " " + e.Message); }
+        }
+
+        static bool ScanRoleValue(TypedValue tv)
+        {
+            if (tv == null) return false;
+            try { if (tv.IsNull) return false; } catch { return false; }
+            string dt = null; try { dt = tv.DataType?.Name; } catch {}
+            if (dt == null || !(dt.Contains("List") || dt.Contains("DynamicReference"))) return false;
+            string shallow; try { shallow = Dump(tv, 0); } catch { return false; }
+            if (!shallow.Contains("1349481322") && !shallow.Contains("909647904") && !shallow.Contains("1466127682")) return false;
+            string d; try { d = Dump(tv, -10); } catch { return false; }
+            bool changed = false;
+            const string bk = "909647904=", nk = ", 909713440=";
+            for (int at = d.IndexOf(bk); at >= 0; at = d.IndexOf(bk, at + 1)) {
+                int b0 = at + bk.Length, e = d.IndexOf(',', b0); if (e < 0) break;
+                if (string.CompareOrdinal(d, e, nk, 0, nk.Length) != 0) continue;
+                int n0 = e + nk.Length, n1 = d.IndexOfAny(new[] { ',', '}' }, n0); if (n1 < 0) break;
+                string bits = d.Substring(b0, e - b0), name = d.Substring(n0, n1 - n0);
+                int start = d.LastIndexOf("{844321568=", at); if (start < 0) start = Math.Max(0, at - 400);
+                string seg = d.Substring(start, at - start);
+                int ph = seg.LastIndexOf("1265792339="), ab = seg.LastIndexOf("1466127682=");
+                if (ph < 0) continue;
+                string phase = seg.Substring(ph + 11).StartsWith("True") ? "TS" : "TR";
+                string abbr = "";
+                if (ab >= 0) { int a0 = ab + 11, a1 = seg.IndexOf(',', a0); abbr = a1 < 0 ? "" : seg.Substring(a0, a1 - a0); }
+                string key = phase + "\t" + bits;
+                lock (Lock) if (!RoleNames.ContainsKey(key)) { RoleNames[key] = abbr + "\t" + name; changed = true; }
+            }
+            return changed;
+        }
+
+        static void SaveRoleNames()
+        {
+            var path = Path.Combine(Path.GetDirectoryName(LogPath), "roller.txt");
+            var all = new Dictionary<string, string>();
+            try { foreach (var l in File.ReadAllLines(path)) { var p = l.Split('\t'); if (p.Length == 4) all[p[0] + "\t" + p[1]] = p[2] + "\t" + p[3]; } } catch {}
+            lock (Lock) foreach (var kv in RoleNames) all[kv.Key] = kv.Value;
+            File.WriteAllLines(path, all.Select(kv => kv.Key + "\t" + kv.Value));
+            Write("ROL menusu: " + all.Count + " rol biliniyor");
         }
 
         // ---- Rakip talimatlari ----
@@ -666,6 +676,7 @@ namespace FMAsistan
         /// <summary>Writes from the UI to a game channel (role, system and other screen edits). Logged while "dinle" runs.</summary>
         public static void PreUpdate(object[] __args)
         {
+            try { if (ScanRoleValue(__args[1] as TypedValue)) SaveRoleNames(); } catch {}
             try {
                 if (Now > FullLogUntil) return;
                 string act = "?", val = "?";
