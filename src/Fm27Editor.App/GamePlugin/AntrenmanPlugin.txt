@@ -325,8 +325,16 @@ namespace FMAsistan
                                 string d = Dump(tv, 0);
                                 if (d.Contains("1414752632=")) {
                                     var found = new Dictionary<long, long>();
-                                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(d, @"1685218662:(\d+)\), 1349481321=(\d+), 1414752632="))
-                                        found[long.Parse(m.Groups[1].Value)] = long.Parse(m.Groups[2].Value);
+                                    // "...1685218662:<person>), 1349481321=<bits>, 1414752632=..." for every player
+                                    const string pk = "1685218662:", bk = "), 1349481321=", sk = ", 1414752632=";
+                                    for (int at = d.IndexOf(pk); at >= 0; at = d.IndexOf(pk, at + 1)) {
+                                        int e1 = d.IndexOf(')', at); if (e1 < 0) break;
+                                        if (string.CompareOrdinal(d, e1, bk, 0, bk.Length) != 0) continue;
+                                        int b0 = e1 + bk.Length, e2 = d.IndexOf(',', b0); if (e2 < 0) break;
+                                        if (string.CompareOrdinal(d, e2, sk, 0, sk.Length) != 0) continue;
+                                        if (long.TryParse(d.Substring(at + pk.Length, e1 - at - pk.Length), out var who) && long.TryParse(d.Substring(b0, e2 - b0), out var bits))
+                                            found[who] = bits;
+                                    }
                                     if (found.Count >= 8) { lock (Lock) { OiPositions.Clear(); foreach (var kv in found) OiPositions[kv.Key] = kv.Value; } OiDirty = true; }
                                 }
                             }
