@@ -67,4 +67,30 @@ public static class TacticInstructions
         }
         return at < 0 ? null : (card.Id, at, card.Options.Length);
     }
+
+    /// <summary>The out-of-possession cards in the order of the game's overview list.</summary>
+    static readonly string[] OopOverview =
+        ["Rakibe Orta Fırsatı", "Pres Odağı", "Kaleci Top Dağıtımı - Kısa", "Baskı Hattı", "Savunma Hattı", "Savunma Hattı Hareketliliği",
+         "Pres Şiddeti", "Savunma Geçişi", "Topa Müdahale Ederken"];
+
+    /// <summary>Lines up the out-of-possession labels the game sent as one block (their order shifts between screens) with
+    /// the cards: the run of cards, in overview order, where most labels are options of their card wins, and only labels
+    /// that are options of their card are kept.</summary>
+    public static Dictionary<string, string> AlignOutOfPossession(IReadOnlyList<string> labels)
+    {
+        var best = new Dictionary<string, string>();
+        for (int start = -labels.Count + 1; start < OopOverview.Length; start++)
+        {
+            var got = new Dictionary<string, string>();
+            for (int k = 0; k < labels.Count; k++)
+            {
+                int c = start + k;
+                if (c < 0 || c >= OopOverview.Length) continue;
+                var card = All.FirstOrDefault(x => x.Name == OopOverview[c]);
+                if (card.Options is not null && card.Options.Any(o => Norm(o) == Norm(labels[k]))) got[card.Name] = labels[k];
+            }
+            if (got.Count > best.Count) best = got;
+        }
+        return best;
+    }
 }

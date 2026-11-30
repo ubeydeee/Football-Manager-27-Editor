@@ -67,4 +67,16 @@ public class TrainingBridgeTests
         Assert.StartsWith("sablon 1195722565 ", TacticPresets.Command(p));
         Assert.DoesNotContain(TacticPresets.ForShape("4-2-4"), x => x.Name.StartsWith("4-2-4") == false);
     }
+
+    [Fact]
+    public void Out_of_possession_labels_line_up_with_their_cards()
+    {
+        // As the game sent them on 30-11-2026 (Team Instructions screen, Game Pass 27.1.1), with one label of an earlier card.
+        var got = TacticInstructions.AlignOutOfPossession(["Ortaları Engelle", "Dengeli", "Evet", "Orta Bölgede Pres", "Geride", "Dengeli", "Çok Şiddetli", "Standart"]);
+        Assert.Equal("Evet", got["Kaleci Top Dağıtımı - Kısa"]);
+        Assert.Equal("Orta Bölgede Pres", got["Baskı Hattı"]);
+        Assert.Equal("Çok Şiddetli", got["Pres Şiddeti"]);
+        Assert.Equal("Dengeli", got["Pres Odağı"]);
+        Assert.Equal("Ortaları Engelle", got["Rakibe Orta Fırsatı"]);
+    }
 }

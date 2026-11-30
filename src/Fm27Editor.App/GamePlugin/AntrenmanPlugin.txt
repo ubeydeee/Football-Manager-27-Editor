@@ -242,7 +242,6 @@ namespace FMAsistan
             ("build-up-strategy", "Oyun Kurulumu Stratejisi"), ("goal-kicks", "Aut Atışları"), ("gk-distrubition--speed", "Kalecinin Topu Oyuna Sokması (Hız)"),
             ("gk-distrubition--distrubute-to", "Kalecinin Topu Oyuna Sokması"),
         };
-        static readonly string[] OopOrder = { "Pres Odağı", "Kaleci Top Dağıtımı - Kısa", "Baskı Hattı", "Savunma Hattı", "Savunma Hattı Hareketliliği", "Pres Şiddeti", "Savunma Geçişi" };
         static readonly Dictionary<string, string> TacticValues = new();
 
         static void CaptureTactic(object[] args)
@@ -270,8 +269,10 @@ namespace FMAsistan
                         if (v.Contains("-in-possession-")) {
                             foreach (var (key, name) in IpIcons)
                                 if (v.Contains(key) && labels.Count > 0) { lock (Lock) TacticValues[name] = labels[labels.Count - 1]; changed = true; break; }
-                        } else if (!oopDone && v.Contains("out-of-possession-overview-line-of-engagement") && labels.Count >= OopOrder.Length) {
-                            for (int k = 0; k < OopOrder.Length; k++) lock (Lock) TacticValues[OopOrder[k]] = labels[labels.Count - OopOrder.Length + k];
+                        } else if (!oopDone && v.Contains("out-of-possession-overview-line-of-engagement") && labels.Count > 0) {
+                            // The order of this block is not fixed, so the raw labels go to the editor, which lines them up
+                            // with the cards by their options.
+                            lock (Lock) TacticValues["#OOP"] = string.Join("|", labels.Skip(Math.Max(0, labels.Count - 9)));
                             oopDone = true; changed = true;
                         }
                         continue;

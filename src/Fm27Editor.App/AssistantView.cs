@@ -1143,7 +1143,13 @@ public sealed partial class MainWindow
             if (!pickingFormation && GameOppositionEleven(opponentSquad) is { } gameEleven)
             {
                 var pool = opponentSquad.Where(x => gameEleven.Contains(x.Player.Id!.Value)).ToList();
-                var best = Formations.OrderByDescending(f => AssignEleven(pool, f).Score).First();
+                // Ties (a central midfielder fits a holding slot almost as well) go to the formation where more players
+                // stand in their own best position.
+                var best = Formations.OrderByDescending(f =>
+                {
+                    var (score, picks) = AssignEleven(pool, f);
+                    return score + 3 * Enumerable.Range(0, picks.Length).Count(i => picks[i] is { } sp && BestPosition(sp.Player) == f.Slots[i]);
+                }).First();
                 if (!ReferenceEquals(best, theirFormation.SelectedItem))
                 {
                     pickingFormation = true;

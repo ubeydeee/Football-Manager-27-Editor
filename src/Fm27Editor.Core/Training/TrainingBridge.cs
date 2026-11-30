@@ -167,7 +167,9 @@ public sealed class TrainingBridge
             {
                 if (l.StartsWith('#')) { if (DateTime.TryParse(l[1..].Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t)) at = t; continue; }
                 var p = l.Split('\t');
-                if (p.Length == 2 && p[0].Length > 0) values[p[0]] = p[1];
+                if (p.Length != 2 || p[0].Length == 0) continue;
+                if (p[0] == "#OOP") foreach (var kv in TacticInstructions.AlignOutOfPossession(p[1].Split('|'))) values[kv.Key] = kv.Value;
+                else values[p[0]] = p[1];
             }
         }
         catch { }
