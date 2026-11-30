@@ -259,7 +259,12 @@ namespace FMAsistan
                     var tv = GetMember(it, "Item2") as TypedValue;
                     if (tv == null) continue;
                     string v;
-                    try { if (tv.IsNull) continue; var o = tv.Get(); if (o == null || o.TryCast<Il2CppSystem.String>() == null) continue; v = tv.AsString(); } catch { continue; }
+                    try {
+                        if (tv.IsNull) continue;
+                        string dt = null; try { dt = tv.DataType?.Name; } catch {}
+                        if (dt == null || !dt.Contains("String")) continue;
+                        v = tv.AsString();
+                    } catch { continue; }
                     if (string.IsNullOrEmpty(v)) continue;
                     if (v.StartsWith("tactic_icons-")) {
                         if (v.Contains("-in-possession-")) {

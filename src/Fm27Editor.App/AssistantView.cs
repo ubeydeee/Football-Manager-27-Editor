@@ -1036,6 +1036,7 @@ public sealed partial class MainWindow
             string? saveKey = null, bool freshPlayers = false)
         {
             var squad = ReadClubPlayers(club.Address);
+            if (saveKey is null && club.Address != MyClubAddress()) AddGameElevenPlayers(squad);
             var auto = saveKey is null && club.Address != MyClubAddress() && GameOppositionEleven(squad) is { } onScreen
                 ? AutoEleven(squad, formation, onScreen)
                 : AutoEleven(squad, formation);
@@ -1137,9 +1138,11 @@ public sealed partial class MainWindow
             string? key = myClub.Address == MyClubAddress() ? formation.Name : null;
             var left = Lineup($"{myClub.Name} ({formation})", myClub, formation, myBoxes, mySlots, myRoleBoxes, key, freshPlayers);
             // When the game's predicted eleven is known, the opponent's formation is the one that eleven fits best.
-            if (!pickingFormation && GameOppositionEleven(ReadClubPlayers(opponent.Address)) is { } gameEleven)
+            var opponentSquad = ReadClubPlayers(opponent.Address);
+            AddGameElevenPlayers(opponentSquad);
+            if (!pickingFormation && GameOppositionEleven(opponentSquad) is { } gameEleven)
             {
-                var pool = ReadClubPlayers(opponent.Address).Where(x => gameEleven.Contains(x.Player.Id!.Value)).ToList();
+                var pool = opponentSquad.Where(x => gameEleven.Contains(x.Player.Id!.Value)).ToList();
                 var best = Formations.OrderByDescending(f => AssignEleven(pool, f).Score).First();
                 if (!ReferenceEquals(best, theirFormation.SelectedItem))
                 {
@@ -1639,6 +1642,35 @@ public sealed partial class MainWindow
             return ids.Count >= 8 ? ids : null;
         }
         catch { return null; }
+    }
+
+    static readonly Dictionary<long, PlayerRecord> personIndexCache = new();
+    static object? personIndexSession;
+
+    /// <summary>Adds to the squad the players of the game's predicted eleven who are not under contract with the club
+    /// (loaned in): they are found by the game's person number among all players.</summary>
+    void AddGameElevenPlayers(List<SquadPlayer> squad)
+    {
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return;
+            var seen = bridge.ReadOppositionPlayers();
+            if (seen.Count == 0) return;
+            var have = squad.Select(sp => GamePersonId(sp.Player)).OfType<long>().ToHashSet();
+            if (seen.Count(have.Contains) < 6) return; // not this club's screen
+            var missing = seen.Where(g => !have.Contains(g)).ToHashSet();
+            if (missing.Count == 0) return;
+            if (!ReferenceEquals(personIndexSession, backend.Session)) { personIndexCache.Clear(); personIndexSession = backend.Session; }
+            foreach (var record in backend.Data?.Players ?? [])
+            {
+                if (missing.All(personIndexCache.ContainsKey)) break;
+                if (GamePersonId(record) is long g && missing.Contains(g)) personIndexCache[g] = record;
+            }
+            foreach (var g in missing)
+                if (personIndexCache.TryGetValue(g, out var p) && squad.All(sp => sp.Player.Id != p.Id))
+                    squad.Add(new SquadPlayer(backend.Session.Players.Reload(p.Address) ?? p, null));
+        }
+        catch { }
     }
 
     long? GamePersonId(PlayerRecord p)
