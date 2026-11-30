@@ -1054,6 +1054,7 @@ public sealed partial class MainWindow
         var search = new TextBox { Watermark = "Rakip kulübü ara (en az 2 harf)" };
         var found = new ListBox { Height = 200, Background = Brushes.Transparent };
         var foundClubs = new List<ClubChoice>();
+        string filtered = "";
         var recent = new WrapPanel();
         var myFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
         var theirFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
@@ -1080,7 +1081,7 @@ public sealed partial class MainWindow
                 var club = clubs.FirstOrDefault(c => c.Name == name);
                 if (club is null) continue;
                 var b = new Button { Content = name, Margin = new Thickness(0, 0, 6, 6), FontSize = 12 };
-                b.Click += (_, _) => { search.Text = name; found.SelectedIndex = foundClubs.FindIndex(c => c.Address == club.Address); };
+                b.Click += (_, _) => PickOpponent(club);
                 recent.Children.Add(b);
             }
         }
@@ -1500,12 +1501,22 @@ public sealed partial class MainWindow
             FocusSay($"Asistan: {opponent.Name} analizi hazır.");
         }
 
-        search.TextChanged += (_, _) =>
+        // The list is filled right away when a club is picked for the user: the box raises TextChanged later, and a
+        // selection made before the list is refilled is lost (the next opponent showed in the box but was not chosen).
+        void ShowMatches(string text)
         {
-            var text = (search.Text ?? "").Trim();
+            if (text == filtered) return;
+            filtered = text;
             foundClubs = text.Length < 2 ? new List<ClubChoice>() : clubs.Where(c => c.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Take(40).ToList();
             found.ItemsSource = foundClubs;
-        };
+        }
+        void PickOpponent(ClubChoice club)
+        {
+            search.Text = club.Name;
+            ShowMatches(club.Name);
+            found.SelectedIndex = foundClubs.FindIndex(c => c.Address == club.Address);
+        }
+        search.TextChanged += (_, _) => ShowMatches((search.Text ?? "").Trim());
         found.SelectionChanged += (_, _) =>
         {
             if (found.SelectedIndex < 0 || found.SelectedIndex >= foundClubs.Count) return;
@@ -1571,13 +1582,11 @@ public sealed partial class MainWindow
         {
             var nextSession = backend.Session;
             var nextPlayers = data.Players.ToArray();
-            _ = Task.Run(() => NextOpponent(nextSession, nextSession.LoadClubs(nextPlayers), myAddress)).ContinueWith(task => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            _ = Task.Run(() => NextOpponent(nextSession, nextSession.LoadClubs(nextPlayers), myAddress, nextPlayers)).ContinueWith(task => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 if (task.IsFaulted || task.Result is not { } next || opponent is not null) return;
                 if (clubs.FirstOrDefault(c => c.Address == next.Club) is not { } choice) return;
-                search.Text = choice.Name;
-                int at = foundClubs.FindIndex(c => c.Address == choice.Address);
-                if (at >= 0) found.SelectedIndex = at;
+                PickOpponent(choice);
                 FocusSay($"Asistan: sonraki maç {DateSetting.Format(next.Date)}, {choice.Name} ({(next.Home ? "iç saha" : "deplasman")}) seçildi.");
             }));
         }

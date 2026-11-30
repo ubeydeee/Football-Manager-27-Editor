@@ -262,18 +262,41 @@ public sealed partial class MainWindow
         return best.Hits * 2 >= opponentsSeen.Count && best.Hits > 0 ? best.Map : new Dictionary<int, ulong>();
     }
 
-    /// <summary>The next match of our first team from the fixtures the plugin collected; null when unknown.</summary>
-    static (DateOnly Date, ulong Club, bool Home)? NextOpponent(GameSession session, IReadOnlyList<ClubEntry> clubs, ulong myClub)
+    /// <summary>The next match of our first team from the fixtures the plugin collected; null when unknown. On a match day the
+    /// fixtures cannot tell whether that match has been played yet, so the players the plugin last saw on the game's
+    /// Opposition screen decide: that screen always shows the coming opponent, so if they are the following opponent's
+    /// players, today's match is over.</summary>
+    static (DateOnly Date, ulong Club, bool Home)? NextOpponent(GameSession session, IReadOnlyList<ClubEntry> clubs, ulong myClub, IReadOnlyList<PlayerRecord> players)
     {
         if (TrainingBridge.For(session.Game) is not { } bridge || session.ReadGameDate() is not { } today) return null;
         var club = clubs.FirstOrDefault(c => c.Address == myClub);
         var team = club?.Teams.FirstOrDefault(t => t.IsFirstTeam) ?? club?.Teams.FirstOrDefault();
         var (ownId, fixtures) = bridge.ReadFixtures();
         if (team is null || ownId is not { } id) return null;
-        var next = fixtures.FirstOrDefault(f => f.Date >= today);
-        if (next is null) return null;
+        var upcoming = fixtures.Where(f => f.Date >= today).Take(2).ToList();
+        if (upcoming.Count == 0) return null;
         var map = FixtureTeamMap(session, clubs, myClub, team.Address, id, fixtures);
-        int opponent = next.HomeTeamId == id ? next.AwayTeamId : next.HomeTeamId;
-        return map.TryGetValue(opponent, out var opp) ? (next.Date, opp, next.HomeTeamId == id) : null;
+        (DateOnly Date, ulong Club, bool Home)? Of(TrainingFixture f)
+        {
+            int opponent = f.HomeTeamId == id ? f.AwayTeamId : f.HomeTeamId;
+            return map.TryGetValue(opponent, out var opp) ? (f.Date, opp, f.HomeTeamId == id) : null;
+        }
+        var next = Of(upcoming[0]);
+        if (upcoming[0].Date == today && upcoming.Count > 1 && next is { } now && Of(upcoming[1]) is { } after)
+        {
+            var seen = bridge.ReadOppositionPlayers();
+            int OnScreen(ulong clubAddress) => players.Count(p =>
+            {
+                if (p.Club?.Address != clubAddress) return false;
+                try
+                {
+                    uint index = WorkPermitTable.PersonIndexOf(session.Memory, session.Profile, p);
+                    return seen.Contains(index < 0x01000000 ? index | 0x01000000L : index);
+                }
+                catch (Exception) { return false; }
+            });
+            if (seen.Count > 0 && OnScreen(after.Club) > OnScreen(now.Club)) return after;
+        }
+        return next;
     }
 }
