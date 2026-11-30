@@ -287,6 +287,57 @@ namespace FMAsistan
             } catch (Exception e) { Write("HATA taktik " + e.GetType().Name + " " + e.Message); }
         }
 
+        // ---- Rol menusu ----
+        // A role drop-down of the Team Structure screen sends its options with the role bits (909647904), the role's
+        // name (909713440), its short name (1466127682) and the phase (1265792339: True in possession). They are
+        // collected into roller.txt so the editor can name the role bits it reads from the tactic.
+        static readonly Dictionary<string, string> RoleNames = new();
+
+        static void CaptureRoleMenu(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count == 0) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                bool changed = false;
+                for (int i = 0; i < count; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var tv = GetMember(it, "Item2") as TypedValue;
+                    if (tv == null || tv.IsNull) continue;
+                    string dt = null; try { dt = tv.DataType?.Name; } catch {}
+                    if (dt == null || !(dt.Contains("List") || dt.Contains("DynamicReference"))) continue;
+                    string shallow; try { shallow = Dump(tv, 0); } catch { continue; }
+                    if (!shallow.Contains("1349481322") && !shallow.Contains("909647904")) continue;
+                    string d; try { d = Dump(tv, -10); } catch { continue; }
+                    const string bk = "909647904=", nk = ", 909713440=";
+                    for (int at = d.IndexOf(bk); at >= 0; at = d.IndexOf(bk, at + 1)) {
+                        int b0 = at + bk.Length, e = d.IndexOf(',', b0); if (e < 0) break;
+                        if (string.CompareOrdinal(d, e, nk, 0, nk.Length) != 0) continue;
+                        int n0 = e + nk.Length, n1 = d.IndexOfAny(new[] { ',', '}' }, n0); if (n1 < 0) break;
+                        string bits = d.Substring(b0, e - b0), name = d.Substring(n0, n1 - n0);
+                        int start = d.LastIndexOf("{844321568=", at); if (start < 0) start = Math.Max(0, at - 400);
+                        string seg = d.Substring(start, at - start);
+                        int ph = seg.LastIndexOf("1265792339="), ab = seg.LastIndexOf("1466127682=");
+                        if (ph < 0) continue;
+                        string phase = seg.Substring(ph + 11).StartsWith("True") ? "TS" : "TR";
+                        string abbr = "";
+                        if (ab >= 0) { int a0 = ab + 11, a1 = seg.IndexOf(',', a0); abbr = a1 < 0 ? "" : seg.Substring(a0, a1 - a0); }
+                        string key = phase + "\t" + bits;
+                        lock (Lock) if (!RoleNames.ContainsKey(key)) { RoleNames[key] = abbr + "\t" + name; changed = true; }
+                    }
+                }
+                if (changed) {
+                    var path = Path.Combine(Path.GetDirectoryName(LogPath), "roller.txt");
+                    var all = new Dictionary<string, string>();
+                    try { foreach (var l in File.ReadAllLines(path)) { var p = l.Split('\t'); if (p.Length == 4) all[p[0] + "\t" + p[1]] = p[2] + "\t" + p[3]; } } catch {}
+                    lock (Lock) foreach (var kv in RoleNames) all[kv.Key] = kv.Value;
+                    File.WriteAllLines(path, all.Select(kv => kv.Key + "\t" + kv.Value));
+                    Write("ROL menusu: " + all.Count + " rol biliniyor");
+                }
+            } catch (Exception e) { Write("HATA rol " + e.GetType().Name + " " + e.Message); }
+        }
+
         // ---- Rakip talimatlari ----
         // The opposition instructions screen opens, for every opponent player, a row of the player (PersonReference) and right
         // after it a row of channels on the opponent's tactic (TeamTacticReference with side 1651271022:0), one channel per
@@ -633,6 +684,7 @@ namespace FMAsistan
             CaptureRefs(__args);
             CaptureOpposition(__args);
             CaptureTactic(__args);
+            CaptureRoleMenu(__args);
             CaptureFixtures(__args);
             if (Now > FullLogUntil && !(TrainingEdit && LogEvents)) return;
             try {

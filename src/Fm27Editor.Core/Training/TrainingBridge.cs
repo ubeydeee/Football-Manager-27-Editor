@@ -214,4 +214,22 @@ public sealed class TrainingBridge
         catch { }
         return rows.OrderBy(r => r.Slot).Select(r => (r.Person, r.Position, r.Ip, r.Oop)).ToList();
     }
+
+    /// <summary>Role names the plugin collected from the game's role drop-downs: (phase "TS"/"TR", role bits) to the short
+    /// name and the full name the game shows.</summary>
+    public IReadOnlyDictionary<(string Phase, ulong Bits), (string Short, string Name)> ReadRoleNames()
+    {
+        var path = Path.Combine(DataDirectory, "roller.txt");
+        var map = new Dictionary<(string, ulong), (string, string)>();
+        try
+        {
+            foreach (var l in File.ReadAllLines(path))
+            {
+                var p = l.Split('\t');
+                if (p.Length == 4 && ulong.TryParse(p[1], out var bits)) map[(p[0], bits)] = (p[2], p[3]);
+            }
+        }
+        catch { }
+        return map;
+    }
 }

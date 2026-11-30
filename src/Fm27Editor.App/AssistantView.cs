@@ -168,6 +168,18 @@ public sealed partial class MainWindow
         [512] = "MidfieldPlaymaker", [32] = "CentralMidfielder", [134217728] = "InsideForward", [524288] = "Poacher",
     };
 
+    /// <summary>The editor's role ID for in-possession role bits: by the name the game's own drop-down gave those bits
+    /// (collected by the plugin), else from the bits read from the user's tactic.</summary>
+    static string? RoleFromBits(Fm27Editor.Core.Training.TrainingBridge bridge, ulong bits)
+    {
+        if (bridge.ReadRoleNames().TryGetValue(("TS", bits), out var named))
+        {
+            var id = RoleNamesTr.FirstOrDefault(kv => string.Equals(kv.Value, named.Name, StringComparison.OrdinalIgnoreCase)).Key;
+            if (id is not null) return id;
+        }
+        return InPossessionRoleBits.TryGetValue(bits, out var role) ? role : null;
+    }
+
     /// <summary>The editor position for the game's position bits (the low 16 bits; the high ones only say left or right).</summary>
     static PlayerPosition? GamePosition(long bits) => (bits & 0xFFFF) switch
     {
@@ -1769,7 +1781,7 @@ public sealed partial class MainWindow
             foreach (var r in rows)
             {
                 if (!byPerson.TryGetValue(r.Person, out var sp) || GamePosition(r.Position) is not { } pos) return null;
-                result.Add((sp, pos, InPossessionRoleBits.TryGetValue(r.InPossessionRole, out var role) ? role : null));
+                result.Add((sp, pos, RoleFromBits(bridge, r.InPossessionRole)));
             }
             return result;
         }
