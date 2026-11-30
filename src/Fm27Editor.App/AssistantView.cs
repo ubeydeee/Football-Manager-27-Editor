@@ -297,12 +297,28 @@ public sealed partial class MainWindow
             bool playmaker = Val(PlayerAttribute.Passing) >= 15 && Val(PlayerAttribute.Vision) >= 15;
             bool dribbler = Val(PlayerAttribute.Dribbling) >= 15 || HasMove(p, 46) || HasMove(p, 51);
 
+            // A fast, mobile ball carrier beats a marker who stands tight or a presser who rushes him: he turns or knocks
+            // the ball past and is gone (SI forum, footballmanagerblog, fm-base guides). Such players are neither tight
+            // marked nor pressed; the defender holds his ground. A strong target man wins the duel against a tight marker,
+            // so he is pressed as the ball arrives instead, and gets no hard tackles.
+            int pace = Math.Max(Val(PlayerAttribute.Pace), Val(PlayerAttribute.Acceleration));
+            bool slippery = !keeper && (pace >= 15 && (Val(PlayerAttribute.Dribbling) >= 14 || Val(PlayerAttribute.Agility) >= 14)
+                || Val(PlayerAttribute.Dribbling) >= 16 && Val(PlayerAttribute.Agility) >= 15
+                || Val(PlayerAttribute.Flair) >= 16 && Val(PlayerAttribute.Agility) >= 14);
+            bool strong = !keeper && Val(PlayerAttribute.Strength) >= 15 && Val(PlayerAttribute.Balance) >= 13;
+            string speedNote = $"Hız {Val(PlayerAttribute.Pace)}, Hızlanma {Val(PlayerAttribute.Acceleration)}, Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}";
+
             if (!keeper)
             {
-                if ((line == Line.Attack || position == AMC) &&
-                    (Val(PlayerAttribute.Finishing) >= 15 || Val(PlayerAttribute.OffTheBall) >= 15 || Val(PlayerAttribute.Dribbling) >= 15))
+                bool dangerous = (line == Line.Attack || position == AMC) &&
+                    (Val(PlayerAttribute.Finishing) >= 15 || Val(PlayerAttribute.OffTheBall) >= 15 || Val(PlayerAttribute.Dribbling) >= 15);
+                if (slippery && (dangerous || line == Line.Attack))
+                    tips.Add($"Sıkı Markaj: Hiçbir Zaman · hızlı ve çalımcı ({speedNote}); yakından tutarsan döner ya da topu önüne atıp kaçar, arkasında alan kalır.");
+                else if (dangerous && strong && line == Line.Attack)
+                    tips.Add($"Sıkı Markaj: Hiçbir Zaman · güçlü hedef oyuncu (Güç {Val(PlayerAttribute.Strength)}, Denge {Val(PlayerAttribute.Balance)}); sırtına yapışan stoperi ikili mücadelede yener, top gelirken basmak daha iyi.");
+                else if (dangerous)
                     tips.Add($"Sıkı Markaj: Her Zaman · tehlikeli hücumcu (Bitiricilik {Val(PlayerAttribute.Finishing)}, Topsuz Alan {Val(PlayerAttribute.OffTheBall)}, Dripling {Val(PlayerAttribute.Dribbling)}).");
-                else if (playmaker)
+                else if (playmaker && !slippery)
                     tips.Add($"Sıkı Markaj: Her Zaman · oyun kurucu (Pas {Val(PlayerAttribute.Passing)}, Vizyon {Val(PlayerAttribute.Vision)}), top almasına izin verme.");
             }
 
@@ -311,19 +327,21 @@ public sealed partial class MainWindow
                 if (Val(PlayerAttribute.Kicking) <= 11 || Val(PlayerAttribute.Passing) <= 11)
                     tips.Add($"Pres Şiddeti: Her Zaman · ayakla zayıf (Ayakla Oyun {Val(PlayerAttribute.Kicking)}, Pas {Val(PlayerAttribute.Passing)}).");
             }
+            else if (slippery)
+                tips.Add($"Pres Şiddeti: Hiçbir Zaman · baskıyı çalımla ya da hızıyla geçer ({speedNote}); yerinde bekle, zayıf ayağına yönlendir.");
             else if (position == DC ? Val(PlayerAttribute.Composure) <= 9 && Val(PlayerAttribute.Passing) <= 11
                      : Val(PlayerAttribute.Composure) <= 11 || Val(PlayerAttribute.FirstTouch) <= 11)
                 tips.Add($"Pres Şiddeti: Her Zaman · baskı altında top kaybeder (Soğukkanlılık {Val(PlayerAttribute.Composure)}, İlk Kontrol {Val(PlayerAttribute.FirstTouch)}).");
+            else if (strong && line == Line.Attack && (Val(PlayerAttribute.Heading) >= 14 || Val(PlayerAttribute.JumpingReach) >= 14))
+                tips.Add($"Pres Şiddeti: Her Zaman · top ona gelirken bas, döndürme (Güç {Val(PlayerAttribute.Strength)}, Kafa {Val(PlayerAttribute.Heading)}).");
             else if (playmaker && line != Line.Attack)
                 tips.Add("Pres Şiddeti: Her Zaman · oyunu kurmasına fırsat verme.");
-            else if (Val(PlayerAttribute.Dribbling) >= 16 && Val(PlayerAttribute.Agility) >= 15)
-                tips.Add($"Pres Şiddeti: Hiçbir Zaman · baskıyı çalımla geçer (Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}); yerinde bekle.");
 
             if (!keeper)
             {
-                if (dribbler || Val(PlayerAttribute.Agility) >= 16 || Val(PlayerAttribute.Flair) >= 16)
+                if (slippery || dribbler || Val(PlayerAttribute.Agility) >= 16 || Val(PlayerAttribute.Flair) >= 16)
                     tips.Add($"Topa Hamle: Hafif · çalımcı ve çevik (Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}); sert girersen geçer ya da faul olur.");
-                else if (Val(PlayerAttribute.Bravery) <= 11 || Val(PlayerAttribute.Balance) <= 11 || Val(PlayerAttribute.Strength) <= 9)
+                else if (!strong && (Val(PlayerAttribute.Bravery) <= 11 || Val(PlayerAttribute.Balance) <= 11 || Val(PlayerAttribute.Strength) <= 9))
                     tips.Add($"Topa Hamle: Sert · ikili mücadelede zayıf (Cesaret {Val(PlayerAttribute.Bravery)}, Denge {Val(PlayerAttribute.Balance)}, Güç {Val(PlayerAttribute.Strength)}).");
 
                 // Showing onto a foot is a pressing instruction: it decides which side the presser closes from. It pays off
