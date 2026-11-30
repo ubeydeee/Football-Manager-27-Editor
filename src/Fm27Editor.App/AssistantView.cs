@@ -1629,10 +1629,13 @@ public sealed partial class MainWindow
             return panel;
         }
         var canon = current.ToDictionary(kv => kv.Key, kv => Canon(kv.Key, kv.Value));
+        // A decision that could not be read is taken at the game's middle value, which ties no other card, rather than at
+        // the assistant's own choice: the base must stay the user's tactic.
+        bool planRead = canon.ContainsKey("Hücum Geçişi") || canon.ContainsKey("Pas Anlayışı");
         var anchors = new Anchors(
-            canon.ContainsKey("Hücum Geçişi") || canon.ContainsKey("Pas Anlayışı") ? TacticPlanOf(canon) : chosen.Plan,
-            canon.TryGetValue("Baskı Hattı", out var loe) ? loe : chosen.Loe,
-            canon.TryGetValue("Oyun Kurulumu Stratejisi", out var build) ? build : chosen.BuildUp);
+            planRead ? TacticPlanOf(canon) : Plan.Balanced,
+            canon.TryGetValue("Baskı Hattı", out var loe) ? loe : NeutralOf("Baskı Hattı"),
+            canon.TryGetValue("Oyun Kurulumu Stratejisi", out var build) ? build : NeutralOf("Oyun Kurulumu Stratejisi"));
         var matchValues = TeamInstructions(my, their, anchors, out _);
         ApplyRoles(matchValues, my, myRoles, their, theirRoles);
         var combined = new Dictionary<string, string>(canon);
@@ -1671,8 +1674,16 @@ public sealed partial class MainWindow
         var later = changes.Skip(maxChanges).ToList();
 
         string planText = anchors.Plan switch { Plan.Counter => "kontra (Kontratak)", Plan.Control => "topa sahip olma", _ => "dengeli" };
-        Say($"Okundu: {current.Count} talimat" + (readAt is { } t ? $" ({t:dd.MM HH:mm})" : "")
+        var cards = Fm27Editor.Core.Training.TacticInstructions.All.Select(c => c.Name).ToList();
+        var unread = cards.Where(c => !canon.ContainsKey(c)).ToList();
+        Say($"Okundu: {cards.Count - unread.Count}/{cards.Count} talimat" + (readAt is { } t ? $" ({t:dd.MM HH:mm})" : "")
             + $". Temel senin taktiğin: plan {planText}, {anchors.Loe}, {anchors.BuildUp}. Bunlara dokunulmaz; öneriler onlara göre.", UiKit.TextMuted, 12.5);
+        if (unread.Count > 0)
+        {
+            var guessed = AnchorCards.Where(c => unread.Contains(c) && (c != "Hücum Geçişi" || !planRead)).ToList();
+            Say("Okunamayanlar (bunlara öneri yok): " + string.Join(", ", unread)
+                + (guessed.Count > 0 ? $". {string.Join(" ve ", guessed)} okunamadığı için temelde orta değer alındı; Takım Talimatları ekranını açıp tekrar Analiz et." : "."), DevAmber, 12.5);
+        }
         if (fits.Count > 0) Say("Bu rakibe zaten uygun: " + string.Join(" · ", fits), DevGreen);
         // The mentality is not a card the plugin can set, so it is only a hint.
         double ca = my.Eleven.Count > 0 && their.Eleven.Count > 0
