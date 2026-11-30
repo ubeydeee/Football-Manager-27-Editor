@@ -56,4 +56,15 @@ public class TrainingBridgeTests
         Assert.Equal((17, 2, 3), TacticInstructions.Find("Kalecinin Topu Oyuna Sokması (Hız)", "Topu Hızlıca Elden Çıkar"));
         Assert.Equal((19, 2, 3), TacticInstructions.Find("Dripling", "Teşvik et"));
     }
+
+    [Fact]
+    public void Presets_cover_the_menu_and_build_a_command()
+    {
+        Assert.Equal(90, TacticPresets.All.Count);
+        Assert.Equal(10, TacticPresets.All.Select(p => p.Style).Distinct().Count());
+        var p = TacticPresets.ForShape("4-3-3").First(x => x.Style == "Gegenpress");
+        Assert.Equal("1--4-3-3 DM Wide _ 4-3-3 DM Wide - gegenpress", p.Key);
+        Assert.StartsWith("sablon 1195722565 ", TacticPresets.Command(p));
+        Assert.DoesNotContain(TacticPresets.ForShape("4-2-4"), x => x.Name.StartsWith("4-2-4") == false);
+    }
 }

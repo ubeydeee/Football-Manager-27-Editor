@@ -1231,6 +1231,9 @@ public sealed partial class MainWindow
                 main.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Değer" } }.Concat(changed.Select(v => new[] { v.Name, v.Value })), "260,*"));
             }
             main.Children.Add(FocusButton("Ana taktiğin talimatlarını oyuna uygula", () => ApplyInstructions(mainValues, "Ana taktik")));
+            if (PickPreset(system, mainPlan.Formation.Name) is { } mainPreset)
+                main.Children.Add(FocusButton($"Dizilişi ve talimatları oyuna kur ({mainPreset.Style}: {mainPreset.Name})",
+                    () => ApplyInstructions(mainValues, "Ana taktik", mainPreset)));
             if (bestShape.Formation != myShape)
                 main.Children.Add(FocusButton($"{bestShape.Formation.Name} dizilişini dene", () =>
                 {
@@ -1436,7 +1439,17 @@ public sealed partial class MainWindow
 
     /// <summary>Sets the team instructions in the game through the training plugin: every card is moved to its leftmost
     /// option and then stepped to the wanted one. The mentality is not a card and is left to the user.</summary>
-    void ApplyInstructions(IEnumerable<Instruction> values, string what)
+    /// <summary>The Tactics menu preset for the style and formation: the same style first, the same shape out of possession
+    /// first. Null when the menu has no preset with that formation in possession.</summary>
+    static (string Style, int StyleCode, string Name, string Key)? PickPreset(string style, string formation)
+    {
+        var shaped = Fm27Editor.Core.Training.TacticPresets.ForShape(formation).ToList();
+        if (shaped.Count == 0) return null;
+        return shaped.OrderBy(p => p.Style == style ? 0 : 1)
+            .ThenBy(p => p.Name.Split(" / ") is [var ip, var oop] && ip.Trim() == oop.Trim() ? 0 : 1).First();
+    }
+
+    void ApplyInstructions(IEnumerable<Instruction> values, string what, (string Style, int StyleCode, string Name, string Key)? preset = null)
     {
         if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge)
         {
@@ -1452,9 +1465,14 @@ public sealed partial class MainWindow
                 lines.Add($"talimat {card.Id} {card.Index} {card.Count}");
             else skipped.Add($"{v.Name}: {v.Value}");
         }
-        if (lines.Count == 0) { FocusSay("Uygulanacak talimat yok."); return; }
+        if (lines.Count == 0 && preset is null) { FocusSay("Uygulanacak talimat yok."); return; }
+        // The preset sets its own mentality, roles and instructions, so it goes first and the instructions follow it.
+        if (preset is { } p) lines.Insert(0, Fm27Editor.Core.Training.TacticPresets.Command(p));
         bridge.Send([.. lines]);
-        FocusSay($"{what}: {lines.Count} talimat oyuna gönderildi (Taktikler ekranı açık olmalı)."
-            + (skipped.Count > 0 ? $" Uygulanamayan: {string.Join(", ", skipped)}." : "") + " Continue in FM to see updates.");
+        string mentality = values.FirstOrDefault(v => v.Name == "Zihniyet")?.Value ?? "";
+        FocusSay($"{what}: " + (preset is { } q ? $"diziliş {q.Name} ({q.Style}) ve " : "") + $"{lines.Count - (preset is null ? 0 : 1)} talimat oyuna gönderildi (Taktikler ekranı açık olmalı)."
+            + (skipped.Count > 0 ? $" Uygulanamayan: {string.Join(", ", skipped)}." : "")
+            + (preset is not null && mentality.Length > 0 ? $" Zihniyeti oyunda '{mentality}' yap; rolleri hazır ayar kurdu, kontrol et." : "")
+            + " Continue in FM to see updates.");
     }
 }

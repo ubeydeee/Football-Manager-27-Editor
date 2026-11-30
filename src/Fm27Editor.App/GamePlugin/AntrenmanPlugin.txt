@@ -51,6 +51,15 @@ namespace FMAsistan
                     }
                 } catch (Exception e) { Log.LogError("Yama hatasi " + m.Name + ": " + e); }
             }
+            if (File.Exists(Path.Combine(dir, "kanal.ac")))
+                foreach (var m in typeof(GamePlugin).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                {
+                    try {
+                        if (m.Name == "UpdateChannelData" && m.GetParameters().Length == 2) {
+                            h.Patch(m, prefix: new HarmonyMethod(typeof(AntrenmanPlugin).GetMethod(nameof(PreUpdate)))); ok++;
+                        }
+                    } catch (Exception e) { Log.LogError("Yama hatasi " + m.Name + ": " + e); }
+                }
             foreach (var m in typeof(GameInteropSubsystem).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public))
             {
                 try {
@@ -389,12 +398,39 @@ namespace FMAsistan
             Write("Referans olusturuldu: " + type + " = " + obj.GetPersistentIdentity());
             return obj;
         }
+        /// <summary>Writes from the UI to a game channel (role, system and other screen edits). Logged while "dinle" runs.</summary>
+        public static void PreUpdate(object[] __args)
+        {
+            try {
+                if (Now > FullLogUntil) return;
+                string act = "?", val = "?";
+                try {
+                    var ca = (ChannelAction)__args[0];
+                    act = $"key={ca.key.ToString()} ek={ca.additionalKey} mod={ca.mode}";
+                } catch (Exception e) { act = "!" + e.Message; }
+                try { val = Dump(__args[1] as TypedValue, 0); } catch (Exception e) { val = "!" + e.Message; }
+                Write($"YAZ\t{act}\tdeger={val}");
+            } catch (Exception e) { Write("HATA yaz " + e.Message); }
+        }
+
         public static void PrePerform(object[] __args)
         {
             if (SessionId == 0) ScanSession(__args);
             CaptureRefs(__args);
             CaptureFixtures(__args);
             if (Now > FullLogUntil && !(TrainingEdit && LogEvents)) return;
+            try {
+                var acts = __args[0];
+                int ac = acts == null ? 0 : (int)GetMember(acts, "Count");
+                if (ac > 0) {
+                    var getAct = acts.GetType().GetMethod("get_Item");
+                    for (int i = 0; i < ac && i < 200; i++) {
+                        var ca = (ChannelAction)getAct.Invoke(acts, new object[] { i });
+                        if (ca.mode == ChannelActionMode.SetData && !File.Exists(Path.Combine(Path.GetDirectoryName(LogPath), "hepsi.ac"))) continue;
+                        Write($"EYLEM\t{i}\tmod={ca.mode}\tkey={ca.key.ToString()}\tek={ca.additionalKey}");
+                    }
+                }
+            } catch (Exception e) { Write("HATA eylem " + e.GetType().Name + " " + e.Message); }
             try {
                 var list = __args[1];
                 if (list == null) return;
@@ -406,7 +442,17 @@ namespace FMAsistan
                     var i1 = GetMember(it, "Item1");
                     var i2 = GetMember(it, "Item2") as TypedValue;
                     var i3 = GetMember(it, "Item3") as Il2CppSystem.Object;
-                    string line = $"KANAL\tch={i1}\thedef={(i3 != null ? DumpObj(i3, 3) : "null")}\tdeger={Dump(i2, 0)}";
+                    string data = "";
+                    try {
+                        var i4 = GetMember(it, "Item4");
+                        int dc = i4 == null ? 0 : (int)GetMember(i4, "Count");
+                        var gd = dc > 0 ? i4.GetType().GetMethod("get_Item") : null;
+                        for (int j = 0; j < dc && j < 40; j++) {
+                            var cd = (ChannelData)gd.Invoke(i4, new object[] { j });
+                            data += $" [{cd.property}:{cd.key.ToString()}]";
+                        }
+                    } catch (Exception e) { data = " !" + e.Message; }
+                    string line = $"KANAL\tch={i1}\thedef={(i3 != null ? DumpObj(i3, 3) : "null")}\tdeger={Dump(i2, 0)}\tveri={data}";
                     if (line == lastGeneric) continue;
                     lastGeneric = line;
                     if (line.Length > 3000) line = line.Substring(0, 3000);
@@ -498,6 +544,21 @@ namespace FMAsistan
                 File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "plan.txt"), ex);
                 Write("PLAN " + lines.Count + " seans, " + Fixtures.Count + " mac biliniyor");
                 if (a[0] == "otoplan") foreach (var l in lines) Pending.Enqueue(l);
+                return;
+            } else if (a[0] == "sablon") {
+                // sablon <style code> <base64 name> <base64 key>: the Tactics menu > Preferences preset (formation, roles, instructions)
+                InteropReference tt; lock (Lock) LastTargets.TryGetValue("FM.UI.TeamTacticReference", out tt);
+                if (tt == null) throw new Exception("taktik henuz gorulmedi (Taktikler ekranini ac)");
+                string B(string x) => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(x));
+                var dr = new SI.Bindable.DynamicReference();
+                dr[1886680684u] = TypedValue.Create(5);
+                dr[1903577654u] = TypedValue.Create(B(a[2]));
+                dr[1970170212u] = TypedValue.Create(int.Parse(a[1]));
+                dr[942940192u] = TypedValue.Create(B(a[3]));
+                var tv = TypedValue.Create<SI.Bindable.DynamicReference>(dr);
+                string key = B(a[3]);
+                Later(50, () => gp.SendEvent(EventId("EventFmxSetPresetTactic"), tt, tv));
+                Later(1500, () => Write("SABLON\t" + key));
                 return;
             } else if (a[0] == "talimat") {
                 // talimat <id> <sira> <secenekSayisi>: karti en sola indirip <sira> kez saga alir.
