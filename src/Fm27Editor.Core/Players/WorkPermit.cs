@@ -498,8 +498,12 @@ public sealed class WorkPermitTable(IProcessMemory memory, OffsetProfile profile
         throw new StaleObjectException("The work permit is no longer in the table");
     }
 
-    uint ReadPersonIndex(PlayerRecord player) =>
-        BitConverter.ToUInt32(memory.Read(PersonOwner.Of(player, profile).At(PersonIndex), 4));
+    uint ReadPersonIndex(PlayerRecord player) => PersonIndexOf(memory, profile, player);
+
+    /// <summary>The person index of a player (the u32 at the person part + 8), the number the game's UI uses in a person
+    /// reference (key 1685218662, with the person tag 0x01000000).</summary>
+    public static uint PersonIndexOf(IProcessMemory memory, OffsetProfile profile, PlayerRecord player) =>
+        BitConverter.ToUInt32(memory.Read(PersonOwner.Of(player, profile).At(PersonIndexFor(profile)), 4));
 
     void SetFlag(PlayerRecord player, bool on)
     {

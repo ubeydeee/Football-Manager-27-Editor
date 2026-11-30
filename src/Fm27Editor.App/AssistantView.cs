@@ -109,6 +109,8 @@ public sealed partial class MainWindow
             if (record.Club?.Address != club || record.Id is not { } id || !seen.Add(id)) continue;
             var fresh = session.Players.Reload(record.Address);
             var p = fresh is not null && fresh.Id == id ? fresh : record;
+            // A player out on loan plays for the other club: he is not in this squad.
+            try { if (session.ReadCurrentLoan(p).Status == Fm27Editor.Core.Players.CurrentLoanStatus.Present) continue; } catch (Exception) { }
             string? injury = null;
             try
             {
@@ -127,11 +129,25 @@ public sealed partial class MainWindow
         return result.OrderByDescending(x => x.Player.CurrentAbility).ToList();
     }
 
-    /// <summary>An eleven for the formation: slot by slot, the fittest player who is not injured.</summary>
-    static List<SquadPlayer?> AutoEleven(List<SquadPlayer> squad, Formation formation)
+    /// <summary>An eleven for the formation: slot by slot, the fittest player who is not injured. With <paramref name="prefer"/>
+    /// (the game's own predicted eleven), those players fill the slots first, as the game listed them, injured or not.</summary>
+    static List<SquadPlayer?> AutoEleven(List<SquadPlayer> squad, Formation formation, IReadOnlySet<int>? prefer = null, IReadOnlyDictionary<int, PlayerPosition>? gamePositions = null)
     {
         var used = new HashSet<int>();
         var eleven = new List<SquadPlayer?>();
+        if (prefer is not null)
+        {
+            var (_, picks) = AssignEleven(squad.Where(x => prefer.Contains(x.Player.Id!.Value)).ToList(), formation, gamePositions);
+            foreach (var pk in picks) if (pk is not null) used.Add(pk.Player.Id!.Value);
+            for (int i = 0; i < picks.Length; i++)
+                if (picks[i] is null)
+                {
+                    var fill = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (formation.Slots[i] == GK) == (BestPosition(x.Player) == GK))
+                        .OrderByDescending(x => SlotScore(x.Player, formation.Slots[i])).FirstOrDefault();
+                    if (fill is not null) { used.Add(fill.Player.Id!.Value); picks[i] = fill; }
+                }
+            return [.. picks];
+        }
         foreach (var slot in formation.Slots)
         {
             var options = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (slot == GK) == (BestPosition(x.Player) == GK)).ToList();
@@ -141,6 +157,120 @@ public sealed partial class MainWindow
             eleven.Add(pick);
         }
         return eleven;
+    }
+
+    /// <summary>Role bits of the game's Team Structure screen (one bit per role, a separate numbering in each phase), as
+    /// the game's own role drop-downs listed them on 30-11-2026 (Game Pass 27.1.1, every position opened), matched to the
+    /// editor's roles by the name the game shows. All 40 in-possession and 39 out-of-possession roles.</summary>
+    static readonly Dictionary<ulong, string> InPossessionRoleBits = new()
+    {
+        [1UL << 0] = "Goalkeeper", [1UL << 1] = "CentreBack", [1UL << 2] = "FullBack", [1UL << 3] = "WingBack",
+        [1UL << 4] = "DefensiveMidfielder", [1UL << 5] = "CentralMidfielder", [1UL << 7] = "Winger", [1UL << 9] = "AttackingMidfielder",
+        [1UL << 10] = "DeepLyingForward", [1UL << 11] = "CentreForward", [1UL << 12] = "BallPlayingGoalkeeper", [1UL << 14] = "AdvancedCentreBack",
+        [1UL << 15] = "DeepLyingPlaymaker", [1UL << 17] = "AdvancedPlaymaker", [1UL << 18] = "TargetForward", [1UL << 19] = "Poacher",
+        [1UL << 24] = "BallPlayingCentreBack", [1UL << 27] = "InsideForward", [1UL << 29] = "NoNonsenseCentreBack", [1UL << 31] = "ChannelForward",
+        [1UL << 35] = "HalfBack", [1UL << 40] = "FalseNine", [1UL << 43] = "PlaymakingWinger", [1UL << 44] = "InsideWingBack",
+        [1UL << 45] = "WideForward", [1UL << 48] = "WideCentralMidfielder", [1UL << 49] = "InsideWinger", [1UL << 52] = "InsideFullBack",
+        [1UL << 53] = "NoNonsenseGoalkeeper", [1UL << 55] = "PlaymakingWingBack", [1UL << 56] = "ChannelMidfielder", [1UL << 57] = "MidfieldPlaymaker",
+        [1UL << 6] = "WideMidfielder", [1UL << 16] = "BoxToBoxMidfielder", [1UL << 32] = "FreeRole", [1UL << 38] = "AdvancedWingBack",
+        [1UL << 41] = "SecondStriker", [1UL << 46] = "BoxToBoxPlaymaker", [1UL << 51] = "WideCentreBack", [1UL << 54] = "OverlappingCentreBack",
+    };
+
+    /// <summary>The same for the out-of-possession roles.</summary>
+    static readonly Dictionary<ulong, string> OutOfPossessionRoleBits = new()
+    {
+        [1UL << 0] = "Goalkeeper", [1UL << 1] = "SweeperKeeper", [1UL << 2] = "LineHoldingKeeper", [1UL << 3] = "CentreBack",
+        [1UL << 4] = "StoppingCentreBack", [1UL << 5] = "CoveringCentreBack", [1UL << 9] = "FullBack", [1UL << 10] = "PressingFullBack",
+        [1UL << 11] = "HoldingFullBack", [1UL << 15] = "DefensiveMidfielder", [1UL << 16] = "DroppingDefensiveMidfielder",
+        [1UL << 18] = "ScreeningDefensiveMidfielder", [1UL << 20] = "CentralMidfielder", [1UL << 27] = "PressingCentralMidfielder",
+        [1UL << 28] = "ScreeningCentralMidfielder", [1UL << 29] = "WideCoveringCentralMidfielder", [1UL << 30] = "AttackingMidfielder",
+        [1UL << 31] = "TrackingAttackingMidfielder", [1UL << 32] = "CentralOutletAttackingMidfielder", [1UL << 33] = "SplittingOutletAttackingMidfielder",
+        [1UL << 38] = "Winger", [1UL << 39] = "TrackingWinger", [1UL << 40] = "InsideOutletWinger", [1UL << 41] = "WideOutletWinger",
+        [1UL << 42] = "CentreForward", [1UL << 43] = "TrackingCentreForward", [1UL << 44] = "CentralOutletCentreForward",
+        [1UL << 6] = "WideCentreBack", [1UL << 12] = "WingBack", [1UL << 13] = "PressingWingBack", [1UL << 14] = "HoldingWingBack",
+        [1UL << 17] = "PressingDefensiveMidfielder", [1UL << 19] = "WideCoveringDefensiveMidfielder", [1UL << 35] = "WideMidfielder",
+        [1UL << 36] = "TrackingWideMidfielder", [1UL << 37] = "WideOutletWideMidfielder", [1UL << 45] = "SplittingOutletCentreForward",
+        // The game calls these "Dar Alanda Oynayan Stoper" and "Geniş Alanda Oynayan Stoper"; matched to the editor's two
+        // wide centre-back defending roles by meaning, not by name.
+        [1UL << 7] = "CoveringWideCentreBack", [1UL << 8] = "StoppingWideCentreBack",
+    };
+
+    /// <summary>The editor's role ID for in-possession role bits: by the name the game's own drop-down gave those bits
+    /// (collected by the plugin), else from the bits read from the user's tactic.</summary>
+    static string? RoleFromBits(Fm27Editor.Core.Training.TrainingBridge bridge, ulong bits)
+    {
+        if (InPossessionRoleBits.TryGetValue(bits, out var known)) return known;
+        // The same bits name a different role in each phase, so only names of in-possession roles count.
+        var ipIds = Catalog() is { } cat ? cat.Roles.Where(r => r.Phase == PossessionPhase.InPossession).Select(r => r.Id).ToHashSet() : null;
+        foreach (var named in bridge.ReadRoleNames().Where(x => x.Bits == bits && x.Phase != "TR"))
+        {
+            var id = RoleNamesTr.FirstOrDefault(kv => string.Equals(kv.Value, named.Name, StringComparison.OrdinalIgnoreCase)).Key;
+            if (id is not null && (ipIds is null || ipIds.Contains(id))) return id;
+        }
+        return InPossessionRoleBits.TryGetValue(bits, out var role) ? role : null;
+    }
+
+    /// <summary>The editor position for the game's position bits (the low 16 bits; the high ones only say left or right).</summary>
+    static PlayerPosition? GamePosition(long bits) => (bits & 0xFFFF) switch
+    {
+        1 => GK, 4 => DR, 8 => DL, 16 => DC, 32 => WBR, 64 => WBL, 128 => DM, 256 => MR, 512 => ML, 1024 => MC,
+        2048 => AMR, 4096 => AML, 8192 => AMC, 16384 => ST, _ => null,
+    };
+
+    /// <summary>The game's position for each of the opponent's players in its predicted eleven (editor ID), when known.</summary>
+    Dictionary<int, PlayerPosition> GameElevenPositions(List<SquadPlayer> squad)
+    {
+        var result = new Dictionary<int, PlayerPosition>();
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return result;
+            var pos = bridge.ReadOppositionPositions();
+            if (pos.Count == 0) return result;
+            foreach (var sp in squad)
+                if (sp.Player.Id is int id && GamePersonId(sp.Player) is long g && pos.TryGetValue(g, out var bits) && GamePosition(bits) is { } p)
+                    result[id] = p;
+        }
+        catch { }
+        return result;
+    }
+
+    /// <summary>Puts the given players (the game's predicted eleven) into the formation's slots: the pairs where a player
+    /// knows the position best go first, so every player lands where the game would play him. The score (the summed
+    /// position familiarity) tells which formation the eleven fits.</summary>
+    static (double Score, SquadPlayer?[] Picks) AssignEleven(List<SquadPlayer> pool, Formation formation, IReadOnlyDictionary<int, PlayerPosition>? gamePositions = null)
+    {
+        if (gamePositions is { Count: > 0 })
+        {
+            // The game said where each one plays: a player goes to a slot of exactly that position (score 100 each).
+            var placed = new SquadPlayer?[formation.Slots.Length];
+            var taken = new HashSet<int>();
+            double exact = 0;
+            for (int i = 0; i < formation.Slots.Length; i++)
+            {
+                var sp = pool.FirstOrDefault(x => !taken.Contains(x.Player.Id!.Value) && gamePositions.TryGetValue(x.Player.Id!.Value, out var gp) && gp == formation.Slots[i]);
+                if (sp is null) continue;
+                placed[i] = sp; taken.Add(sp.Player.Id!.Value); exact += 100;
+            }
+            var rest = pool.Where(x => !taken.Contains(x.Player.Id!.Value)).ToList();
+            var (restScore, restPicks) = AssignEleven(rest, formation);
+            for (int i = 0; i < placed.Length; i++)
+                if (placed[i] is null && restPicks[i] is { } p && !taken.Contains(p.Player.Id!.Value)) { placed[i] = p; taken.Add(p.Player.Id!.Value); }
+            return (exact + restScore / 10, placed);
+        }
+        var picks = new SquadPlayer?[formation.Slots.Length];
+        var used = new HashSet<int>();
+        var pairs = (from i in Enumerable.Range(0, formation.Slots.Length)
+                     from sp in pool
+                     where (formation.Slots[i] == GK) == (BestPosition(sp.Player) == GK)
+                     select (i, sp, fam: Familiarity(sp.Player, formation.Slots[i])))
+                    .OrderByDescending(x => x.fam).ThenByDescending(x => x.sp.Player.CurrentAbility).ToList();
+        double score = 0;
+        foreach (var (i, sp, fam) in pairs)
+        {
+            if (picks[i] is not null || used.Contains(sp.Player.Id!.Value)) continue;
+            picks[i] = sp; used.Add(sp.Player.Id!.Value); score += fam;
+        }
+        return (score, picks);
     }
 
     static double Avg(IEnumerable<(PlayerRecord Player, PlayerPosition Position)> players, params PlayerAttribute[] attributes)
@@ -246,7 +376,9 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// The four opposition instructions of FM27 (Sıkı Markaj, Pres Şiddeti, Topa Hamle, Ayağı Kullanmaya Zorla) for every
-    /// opponent player, with the reason, then extra notes. Only settings that differ from the default are listed.
+    /// opponent player, with the reason, then extra notes. Only settings that differ from the default are listed. Guides agree
+    /// that showing onto a foot is a pressing aid against wide players, playmakers and strikers (sortitoutsi FM26 guide,
+    /// passion4fm cheat sheet, SI forum), so centre backs never get it, and they are pressed only when they are poor on the ball.
     /// </summary>
     List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> PlayerTips(Squad squad)
     {
@@ -260,12 +392,28 @@ public sealed partial class MainWindow
             bool playmaker = Val(PlayerAttribute.Passing) >= 15 && Val(PlayerAttribute.Vision) >= 15;
             bool dribbler = Val(PlayerAttribute.Dribbling) >= 15 || HasMove(p, 46) || HasMove(p, 51);
 
+            // A fast, mobile ball carrier beats a marker who stands tight or a presser who rushes him: he turns or knocks
+            // the ball past and is gone (SI forum, footballmanagerblog, fm-base guides). Such players are neither tight
+            // marked nor pressed; the defender holds his ground. A strong target man wins the duel against a tight marker,
+            // so he is pressed as the ball arrives instead, and gets no hard tackles.
+            int pace = Math.Max(Val(PlayerAttribute.Pace), Val(PlayerAttribute.Acceleration));
+            bool slippery = !keeper && (pace >= 15 && (Val(PlayerAttribute.Dribbling) >= 14 || Val(PlayerAttribute.Agility) >= 14)
+                || Val(PlayerAttribute.Dribbling) >= 16 && Val(PlayerAttribute.Agility) >= 15
+                || Val(PlayerAttribute.Flair) >= 16 && Val(PlayerAttribute.Agility) >= 14);
+            bool strong = !keeper && Val(PlayerAttribute.Strength) >= 15 && Val(PlayerAttribute.Balance) >= 13;
+            string speedNote = $"Hız {Val(PlayerAttribute.Pace)}, Hızlanma {Val(PlayerAttribute.Acceleration)}, Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}";
+
             if (!keeper)
             {
-                if ((line == Line.Attack || position == AMC) &&
-                    (Val(PlayerAttribute.Finishing) >= 15 || Val(PlayerAttribute.OffTheBall) >= 15 || Val(PlayerAttribute.Dribbling) >= 15))
+                bool dangerous = (line == Line.Attack || position == AMC) &&
+                    (Val(PlayerAttribute.Finishing) >= 15 || Val(PlayerAttribute.OffTheBall) >= 15 || Val(PlayerAttribute.Dribbling) >= 15);
+                if (slippery && (dangerous || line == Line.Attack))
+                    tips.Add($"Sıkı Markaj: Hiçbir Zaman · hızlı ve çalımcı ({speedNote}); yakından tutarsan döner ya da topu önüne atıp kaçar, arkasında alan kalır.");
+                else if (dangerous && strong && line == Line.Attack)
+                    tips.Add($"Sıkı Markaj: Hiçbir Zaman · güçlü hedef oyuncu (Güç {Val(PlayerAttribute.Strength)}, Denge {Val(PlayerAttribute.Balance)}); sırtına yapışan stoperi ikili mücadelede yener, top gelirken basmak daha iyi.");
+                else if (dangerous)
                     tips.Add($"Sıkı Markaj: Her Zaman · tehlikeli hücumcu (Bitiricilik {Val(PlayerAttribute.Finishing)}, Topsuz Alan {Val(PlayerAttribute.OffTheBall)}, Dripling {Val(PlayerAttribute.Dribbling)}).");
-                else if (playmaker)
+                else if (playmaker && !slippery)
                     tips.Add($"Sıkı Markaj: Her Zaman · oyun kurucu (Pas {Val(PlayerAttribute.Passing)}, Vizyon {Val(PlayerAttribute.Vision)}), top almasına izin verme.");
             }
 
@@ -274,23 +422,40 @@ public sealed partial class MainWindow
                 if (Val(PlayerAttribute.Kicking) <= 11 || Val(PlayerAttribute.Passing) <= 11)
                     tips.Add($"Pres Şiddeti: Her Zaman · ayakla zayıf (Ayakla Oyun {Val(PlayerAttribute.Kicking)}, Pas {Val(PlayerAttribute.Passing)}).");
             }
-            else if (Val(PlayerAttribute.Composure) <= 11 || Val(PlayerAttribute.FirstTouch) <= 11)
+            else if (slippery)
+                tips.Add($"Pres Şiddeti: Hiçbir Zaman · baskıyı çalımla ya da hızıyla geçer ({speedNote}); yerinde bekle, zayıf ayağına yönlendir.");
+            else if (position == DC ? Val(PlayerAttribute.Composure) <= 9 && Val(PlayerAttribute.Passing) <= 11
+                     : Val(PlayerAttribute.Composure) <= 11 || Val(PlayerAttribute.FirstTouch) <= 11)
                 tips.Add($"Pres Şiddeti: Her Zaman · baskı altında top kaybeder (Soğukkanlılık {Val(PlayerAttribute.Composure)}, İlk Kontrol {Val(PlayerAttribute.FirstTouch)}).");
+            else if (strong && line == Line.Attack && (Val(PlayerAttribute.Heading) >= 14 || Val(PlayerAttribute.JumpingReach) >= 14))
+                tips.Add($"Pres Şiddeti: Her Zaman · top ona gelirken bas, döndürme (Güç {Val(PlayerAttribute.Strength)}, Kafa {Val(PlayerAttribute.Heading)}).");
             else if (playmaker && line != Line.Attack)
                 tips.Add("Pres Şiddeti: Her Zaman · oyunu kurmasına fırsat verme.");
-            else if (Val(PlayerAttribute.Dribbling) >= 16 && Val(PlayerAttribute.Agility) >= 15)
-                tips.Add($"Pres Şiddeti: Hiçbir Zaman · baskıyı çalımla geçer (Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}); yerinde bekle.");
 
             if (!keeper)
             {
-                if (dribbler || Val(PlayerAttribute.Agility) >= 16 || Val(PlayerAttribute.Flair) >= 16)
+                if (slippery || dribbler || Val(PlayerAttribute.Agility) >= 16 || Val(PlayerAttribute.Flair) >= 16)
                     tips.Add($"Topa Hamle: Hafif · çalımcı ve çevik (Dripling {Val(PlayerAttribute.Dribbling)}, Çeviklik {Val(PlayerAttribute.Agility)}); sert girersen geçer ya da faul olur.");
-                else if (Val(PlayerAttribute.Bravery) <= 11 || Val(PlayerAttribute.Balance) <= 11 || Val(PlayerAttribute.Strength) <= 9)
+                else if (!strong && (Val(PlayerAttribute.Bravery) <= 11 || Val(PlayerAttribute.Balance) <= 11 || Val(PlayerAttribute.Strength) <= 9))
                     tips.Add($"Topa Hamle: Sert · ikili mücadelede zayıf (Cesaret {Val(PlayerAttribute.Bravery)}, Denge {Val(PlayerAttribute.Balance)}, Güç {Val(PlayerAttribute.Strength)}).");
 
+                // Showing onto a foot is a pressing instruction: it decides which side the presser closes from. It pays off
+                // against players who carry the ball forward with a strong foot (wide players, playmakers, strikers); a centre
+                // back or a holding player who only passes it short gains nothing from it, so they are left out.
                 int left = Val(PlayerAttribute.LeftFoot), right = Val(PlayerAttribute.RightFoot);
-                if (Math.Min(left, right) <= 10 && Math.Abs(left - right) >= 4)
-                    tips.Add($"Ayağı Kullanmaya Zorla: Zayıf Ayak ({(left < right ? "sol" : "sağ")} ayağı {Math.Min(left, right)}).");
+                int weakFoot = Math.Min(left, right);
+                bool leftSide = position is AML or ML or DL or WBL, rightSide = position is AMR or MR or DR or WBR;
+                bool wide = leftSide || rightSide;
+                bool carrier = wide || line == Line.Attack || position == AMC || playmaker || dribbler;
+                if (carrier && position != DC && weakFoot <= (wide ? 12 : 10) && Math.Abs(left - right) >= 5)
+                {
+                    string weakSide = left < right ? "sol" : "sağ";
+                    bool inverted = (leftSide && right > left) || (rightSide && left > right);
+                    string why = !wide ? "güçlü ayağına alıp şut/pas açısı bulmasın"
+                        : inverted ? "içe kat edip güçlü ayağıyla şut/pas atmasın, çizgiye it"
+                        : "çizgiden güçlü ayağıyla orta açmasın, içeri zayıf ayağına it";
+                    tips.Add($"Ayağı Kullanmaya Zorla: Zayıf Ayak ({weakSide} ayağı {weakFoot}) · {why}.");
+                }
             }
 
             var extra = new List<string>();
@@ -726,6 +891,9 @@ public sealed partial class MainWindow
         var theirBacks = At(theirs, theirRoles, p => IsFullBack(p));
         if (theirBacks.Count(x => x.Role is "WingBack" or "AdvancedWingBack" or "PlaymakingWingBack") >= 2 && Get("Hücum Geçişi") is "Standart" or "Dağılımı Koru")
             Set("Hücum Geçişi", "Kontratak", "rakip bekler hücuma çıkan rollerde, arkalarında boşluk kalır");
+        // A counter-attacking transition and a keeper who slows the game down pull against each other.
+        if (Get("Hücum Geçişi") is "Kontratak" && Get("Kalecinin Topu Oyuna Sokması (Hız)") is "Tempoyu Düşür")
+            Set("Kalecinin Topu Oyuna Sokması (Hız)", "Topu Hızlıca Elden Çıkar", "kontratak seçildi; kaleci topu hızlı oyuna soksun");
         var theirWide = theirs.Eleven.Where(x => IsWideAttack(x.Position)).Select(x => RoleOf(x.Player, theirRoles)).Where(x => x is not null).ToList();
         int thInside = theirWide.Count(x => InsideWideRoles.Contains(x!)), thOutside = theirWide.Count(x => TrueWideRoles.Contains(x!));
         if (thInside > thOutside && Get("Pres Odağı") is "Dengeli")
@@ -934,9 +1102,10 @@ public sealed partial class MainWindow
         var recent = new WrapPanel();
         var myFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
         var theirFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
+        bool pickingFormation = false;
         var note = new TextBox { Watermark = "Notların (rakip raporundan…)", AcceptsReturn = true, Height = 70, TextWrapping = TextWrapping.Wrap };
 
-        var lineups = new Grid { ColumnDefinitions = new ColumnDefinitions("*,16,*") };
+        var lineups = new Grid { RowDefinitions = new RowDefinitions("Auto,14,Auto") };
         var myBoxes = new List<ComboBox>();
         var theirBoxes = new List<ComboBox>();
         var myRoleBoxes = new List<ComboBox>();
@@ -965,7 +1134,13 @@ public sealed partial class MainWindow
             string? saveKey = null, bool freshPlayers = false)
         {
             var squad = ReadClubPlayers(club.Address);
-            var auto = AutoEleven(squad, formation);
+            if (saveKey is null && club.Address != MyClubAddress()) AddGameElevenPlayers(squad);
+            // My eleven as it stands in the game, when the plugin has read it and it fits this formation.
+            var gameOwn = club.Address == MyClubAddress() && !freshPlayers ? GameOwnEleven(squad) : null;
+            if (gameOwn is not null && !gameOwn.Select(x => x.Position).OrderBy(x => x).SequenceEqual(formation.Slots.OrderBy(x => x))) gameOwn = null;
+            var auto = saveKey is null && club.Address != MyClubAddress() && GameOppositionEleven(squad) is { } onScreen
+                ? AutoEleven(squad, formation, onScreen, GameElevenPositions(squad))
+                : AutoEleven(squad, formation);
             boxes.Clear(); slots.Clear(); roleBoxes.Clear();
 
             // My saved eleven for this formation: positions and roles always, players unless asked for a fresh suggestion.
@@ -979,7 +1154,23 @@ public sealed partial class MainWindow
                     saved.Add((id, position, parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null));
                 }
             var picks = new SquadPlayer?[formation.Slots.Length];
-            if (saved.Count > 0)
+            if (gameOwn is not null)
+            {
+                // Slot by slot, the game's player for that position, with his role from the game.
+                saved.Clear();
+                var left = gameOwn.ToList();
+                for (int i = 0; i < picks.Length; i++)
+                {
+                    int k = left.FindIndex(x => x.Position == formation.Slots[i]);
+                    if (k < 0) continue;
+                    picks[i] = left[k].Player;
+                    saved.Add((left[k].Player.Player.Id, left[k].Position, left[k].Role));
+                    left.RemoveAt(k);
+                }
+                if (saved.Count != picks.Length) { saved.Clear(); gameOwn = null; }
+            }
+            if (gameOwn is not null) { }
+            else if (saved.Count > 0)
             {
                 var used = new HashSet<int>();
                 if (!freshPlayers)
@@ -1060,11 +1251,44 @@ public sealed partial class MainWindow
         {
             lineups.Children.Clear();
             if (mine.SelectedItem is not ClubChoice myClub || opponent is null) return;
+            // My formation is the game's when the plugin has read my eleven from the Team Structure screen.
+            if (!pickingFormation && !freshPlayers && myClub.Address == MyClubAddress() && GameOwnEleven(ReadClubPlayers(myClub.Address)) is { } own)
+            {
+                var shape = own.Select(x => x.Position).OrderBy(x => x).ToList();
+                var match = Formations.FirstOrDefault(f => f.Slots.OrderBy(x => x).SequenceEqual(shape));
+                if (match is not null && !ReferenceEquals(match, myFormation.SelectedItem))
+                {
+                    pickingFormation = true;
+                    myFormation.SelectedItem = match;
+                    pickingFormation = false;
+                }
+            }
             var formation = (Formation)myFormation.SelectedItem!;
             string? key = myClub.Address == MyClubAddress() ? formation.Name : null;
             var left = Lineup($"{myClub.Name} ({formation})", myClub, formation, myBoxes, mySlots, myRoleBoxes, key, freshPlayers);
+            // When the game's predicted eleven is known, the opponent's formation is the one that eleven fits best.
+            var opponentSquad = ReadClubPlayers(opponent.Address);
+            AddGameElevenPlayers(opponentSquad);
+            if (!pickingFormation && GameOppositionEleven(opponentSquad) is { } gameEleven)
+            {
+                var pool = opponentSquad.Where(x => gameEleven.Contains(x.Player.Id!.Value)).ToList();
+                // Ties (a central midfielder fits a holding slot almost as well) go to the formation where more players
+                // stand in their own best position.
+                var gamePositions = GameElevenPositions(opponentSquad);
+                var best = Formations.OrderByDescending(f =>
+                {
+                    var (score, picks) = AssignEleven(pool, f, gamePositions);
+                    return score + 3 * Enumerable.Range(0, picks.Length).Count(i => picks[i] is { } sp && BestPosition(sp.Player) == f.Slots[i]);
+                }).First();
+                if (!ReferenceEquals(best, theirFormation.SelectedItem))
+                {
+                    pickingFormation = true;
+                    theirFormation.SelectedItem = best;
+                    pickingFormation = false;
+                }
+            }
             var right = Lineup($"{opponent.Name} ({theirFormation.SelectedItem})", opponent, (Formation)theirFormation.SelectedItem!, theirBoxes, theirSlots, theirRoleBoxes);
-            Grid.SetColumn(right, 2);
+            Grid.SetRow(right, 2);
             lineups.Children.Add(left);
             lineups.Children.Add(right);
         }
@@ -1230,6 +1454,10 @@ public sealed partial class MainWindow
                 foreach (var v in changed) reportText.AppendLine($"- {v.Name}: {v.Value}");
                 main.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Değer" } }.Concat(changed.Select(v => new[] { v.Name, v.Value })), "260,*"));
             }
+            main.Children.Add(FocusButton("Ana taktiğin talimatlarını oyuna uygula", () => ApplyInstructions(mainValues, "Ana taktik")));
+            if (PickPreset(system, mainPlan.Formation.Name) is { } mainPreset)
+                main.Children.Add(FocusButton($"Dizilişi ve talimatları oyuna kur ({mainPreset.Style}: {mainPreset.Name})",
+                    () => ApplyInstructions(mainValues, "Ana taktik", mainPreset)));
             if (bestShape.Formation != myShape)
                 main.Children.Add(FocusButton($"{bestShape.Formation.Name} dizilişini dene", () =>
                 {
@@ -1266,12 +1494,14 @@ public sealed partial class MainWindow
             var matchValues = TeamInstructions(my, their);
             ApplyRoles(matchValues, my, myRoles, their, theirRoles);
             var deltas = new List<string[]>();
+            var deltaValues = new Dictionary<string, Instruction>();
             foreach (var ins in matchValues)
             {
                 string baseValue = mainValues.FirstOrDefault(v => v.Name == ins.Name)?.Value ?? NeutralOf(ins.Name);
                 bool neutralAdvice = ins.Value == NeutralOf(ins.Name) && ins.Name != "Zihniyet";
                 if (ins.Value == baseValue || neutralAdvice) continue;
                 deltas.Add([ins.Name, baseValue, ins.Value, ins.Reason]);
+                deltaValues[ins.Name] = ins;
                 reportText.AppendLine($"- {ins.Name}: {baseValue} → {ins.Value} ({ins.Reason})");
             }
             if (deltas.Count == 0)
@@ -1281,7 +1511,15 @@ public sealed partial class MainWindow
                 matchCard.Children.Add(DevText($"Ana taktikten değiştirmen gerekenler ({deltas.Count}):", 14, DevPurple, true));
                 matchCard.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Ana taktik", "Bu maç", "Sebep" } }.Concat(deltas), "230,190,220,*"));
             }
+            if (deltas.Count > 0)
+                matchCard.Children.Add(FocusButton("Bu maçın talimatlarını oyuna uygula", () => ApplyInstructions(
+                    mainValues.Select(v => deltaValues.GetValueOrDefault(v.Name, v))
+                        .Concat(deltaValues.Values.Where(d => mainValues.All(v => v.Name != d.Name))).ToList(),
+                    $"{opponent.Name} maçı")));
             report.Children.Add(DevCard($"Bu maça özel ({opponent.Name})", matchCard));
+
+            // ---------- Senin taktiğin (oyundaki) ----------
+            report.Children.Add(DevCard($"Senin taktiğin (oyundaki) · {opponent.Name} maçına göre", OwnTacticCard(matchValues, reportText)));
 
             // ---------- Kadro derinliği ----------
             var depth = new List<string>();
@@ -1289,7 +1527,7 @@ public sealed partial class MainWindow
                 .Select(x => (double)x.Player.CurrentAbility).OrderByDescending(x => x).Take(7).DefaultIfEmpty(0).Average();
             double benchMine = BenchCa(my), benchTheirs = BenchCa(their);
             depth.Add($"Yedeklerin ortalama CA'sı (en iyi 7): biz {benchMine:0} - rakip {benchTheirs:0}.");
-            depth.Add(benchMine >= benchTheirs + 5 ? "Yedeklerin daha güçlü: tempolu oyna, 60. dakikadan sonra değişikliklerle farkı aç."
+            depth.Add(benchMine >= benchTheirs + 5 ? "Yedeklerin daha güçlü: 60. dakikadan sonra taze oyuncularla baskıyı artır, değişikliklerle farkı aç."
                 : benchTheirs >= benchMine + 5 ? "Rakibin yedekleri daha güçlü: maçı erken koparmaya çalış, son dakikalarda dikkatli ol."
                 : "Yedek kalitesi yakın.");
             var theirInjured = their.All.Where(x => x.Injury is not null).Select(x => $"{x.Player.DisplayName} ({x.Injury})").ToList();
@@ -1323,6 +1561,8 @@ public sealed partial class MainWindow
                 foreach (var t in list) { inner.Children.Add(DevText("• " + t, 13, UiKit.TextSecondary)); reportText.AppendLine("  - " + t); }
                 tipPanel.Children.Add(inner);
             }
+            if (tips.Count > 0)
+                tipPanel.Children.Add(FocusButton("Rakip talimatlarını oyuna uygula", () => ApplyOpposition(tips, their)));
             report.Children.Add(DevCard("Rakip oyuncu talimatları (Taktikler → Rakip ekranında uygula; yazılmayanlar varsayılan kalsın)", tips.Count == 0 ? DevText("Özel talimat gerektiren oyuncu yok.", 13) : tipPanel));
             AddCard("Karşılaştırma (biz – rakip)", CompareSquads(my, their), UiKit.TextSecondary, "-");
             if (myWeak.Count > 0) AddCard("Kendi takımının zaafları (rakip bunları kullanabilir)", myWeak, UiKit.TextMuted, "-");
@@ -1350,8 +1590,8 @@ public sealed partial class MainWindow
             LoadLineups();
             report.Children.Clear();
         };
-        myFormation.SelectionChanged += (_, _) => LoadLineups();
-        theirFormation.SelectionChanged += (_, _) => LoadLineups();
+        myFormation.SelectionChanged += (_, _) => { if (!pickingFormation) LoadLineups(); };
+        theirFormation.SelectionChanged += (_, _) => { if (!pickingFormation) LoadLineups(); };
         mine.SelectionChanged += (_, _) => LoadLineups();
 
         Button Wide(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
@@ -1403,11 +1643,286 @@ public sealed partial class MainWindow
         root.Children.Add(leftBorder);
         root.Children.Add(right);
         FillRecent();
+        // Sonraki rakip, antrenman eklentisinin topladığı fikstürden kendiliğinden seçilir.
+        if (MyClubAddress() is { } myAddress)
+        {
+            var nextSession = backend.Session;
+            var nextPlayers = data.Players.ToArray();
+            _ = Task.Run(() => NextOpponent(nextSession, nextSession.LoadClubs(nextPlayers), myAddress)).ContinueWith(task => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (task.IsFaulted || task.Result is not { } next || opponent is not null) return;
+                if (clubs.FirstOrDefault(c => c.Address == next.Club) is not { } choice) return;
+                search.Text = choice.Name;
+                int at = foundClubs.FindIndex(c => c.Address == choice.Address);
+                if (at >= 0) found.SelectedIndex = at;
+                FocusSay($"Asistan: sonraki maç {DateSetting.Format(next.Date)}, {choice.Name} ({(next.Home ? "iç saha" : "deplasman")}) seçildi.");
+            }));
+        }
         window = new Window
         {
             Title = "Asistan", Width = 1360, Height = 900, MinWidth = 1000, MinHeight = 600,
             Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         window.Show(this);
+    }
+
+    /// <summary>Sets the team instructions in the game through the training plugin: every card is moved to its leftmost
+    /// option and then stepped to the wanted one. The mentality is not a card and is left to the user.</summary>
+    /// <summary>Whether two values of a card are the same option (the assistant and the game word some differently).</summary>
+    static bool SameOption(string name, string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        var x = Fm27Editor.Core.Training.TacticInstructions.Find(name, a);
+        var y = Fm27Editor.Core.Training.TacticInstructions.Find(name, b);
+        return x is { } p && y is { } q && p.Index == q.Index;
+    }
+
+    /// <summary>The match advice measured against the tactic the user has in the game (read by the plugin from the Team
+    /// Instructions screen): what already fits, what to change and why, and a button that changes only those cards.</summary>
+    Control OwnTacticCard(List<Instruction> matchValues, StringBuilder reportText)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var bridge = Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game);
+        var (readAt, current) = bridge is { HasPlugin: true } ? bridge.ReadTactic() : (null, new Dictionary<string, string>());
+        reportText.AppendLine().AppendLine("SENİN TAKTİĞİN (OYUNDAKİ)");
+        if (current.Count == 0)
+        {
+            const string none = "Oyundaki taktiğin henüz okunmadı: oyunda Taktikler → Takım Talimatları ekranını bir kez aç (iki sekmeyi de), sonra tekrar Analiz et.";
+            panel.Children.Add(DevText(none, 13, DevAmber));
+            reportText.AppendLine(none);
+            return panel;
+        }
+        var fits = new List<string>();
+        var changes = new List<string[]>();
+        var changeValues = new List<Instruction>();
+        foreach (var ins in matchValues)
+        {
+            if (ins.Name == "Zihniyet" || !current.TryGetValue(ins.Name, out var mine)) continue;
+            bool neutralAdvice = ins.Value == NeutralOf(ins.Name);
+            if (SameOption(ins.Name, mine, ins.Value)) { if (!neutralAdvice) fits.Add($"{ins.Name}: {mine}"); continue; }
+            if (neutralAdvice) continue; // no reason against what the user chose
+            changes.Add([ins.Name, mine, ins.Value, ins.Reason]);
+            changeValues.Add(ins);
+        }
+        string head = $"Okundu: {current.Count} talimat" + (readAt is { } t ? $" ({t:dd.MM HH:mm})" : "") + ". Senin seçtiğin değerler korunur; aşağıda sadece bu rakibe göre gerekçesi olan farklar var.";
+        panel.Children.Add(DevText(head, 12.5, UiKit.TextMuted));
+        reportText.AppendLine(head);
+        if (fits.Count > 0)
+        {
+            string ok = "Bu rakibe zaten uygun: " + string.Join(" · ", fits);
+            panel.Children.Add(DevText(ok, 13, DevGreen));
+            reportText.AppendLine(ok);
+        }
+        if (changes.Count == 0)
+        {
+            panel.Children.Add(DevText("Taktiğin bu maç için değiştirilmesi gereken bir talimat içermiyor.", 13.5, DevGreen, true));
+            reportText.AppendLine("Değişiklik gerekmiyor.");
+            return panel;
+        }
+        panel.Children.Add(DevText($"Bu maç için değiştirmen önerilenler ({changes.Count}):", 14, DevPurple, true));
+        var table = new Grid { ColumnDefinitions = new ColumnDefinitions("230,190,220,*") };
+        int r = 0;
+        foreach (var cells in new[] { new[] { "Talimat", "Senin taktiğin", "Bu maç", "Sebep" } }.Concat(changes))
+        {
+            table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            for (int c = 0; c < cells.Length; c++)
+            {
+                var tb = DevText(cells[c], c == 3 ? 12 : 12.5, r == 0 ? DevPurple : c == 2 ? DevGreen : c == 0 ? UiKit.TextMuted : UiKit.TextSecondary, r == 0 || c == 2);
+                tb.Margin = new Thickness(0, 2, 8, 2);
+                Grid.SetRow(tb, r); Grid.SetColumn(tb, c);
+                table.Children.Add(tb);
+            }
+            r++;
+        }
+        panel.Children.Add(table);
+        foreach (var cRow in changes) reportText.AppendLine($"- {cRow[0]}: {cRow[1]} → {cRow[2]} ({cRow[3]})");
+        panel.Children.Add(FocusButton("Sadece bu farkları oyundaki taktiğime uygula", () => ApplyInstructions(changeValues, "Senin taktiğin")));
+        return panel;
+    }
+
+    /// <summary>The plugin command for one opposition instruction tip ("Sıkı Markaj: Her Zaman · …"), or null for a note.
+    /// The option numbers are the order of the game's drop-downs, read from the game.</summary>
+    static string? OppositionCommand(long person, string tip)
+    {
+        var head = tip.Split('·')[0].Trim().TrimEnd('.');
+        int colon = head.IndexOf(':');
+        if (colon < 0) return null;
+        string name = head[..colon].Trim(), value = head[(colon + 1)..].Trim();
+        int paren = value.IndexOf('(');
+        if (paren >= 0) value = value[..paren].Trim();
+        var tr = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+        string v = value.ToLower(tr);
+        (string Field, int Option)? pick = name switch
+        {
+            "Sıkı Markaj" => v.StartsWith("her") ? ("markaj", 2) : v.StartsWith("hiç") ? ("markaj", 1) : null,
+            "Pres Şiddeti" => v.StartsWith("her") ? ("pres", 2) : v.StartsWith("hiç") ? ("pres", 1) : null,
+            "Topa Hamle" => v.StartsWith("sert") ? ("hamle", 3) : v.StartsWith("hafif") ? ("hamle", 2) : v.StartsWith("normal") ? ("hamle", 1) : null,
+            "Ayağı Kullanmaya Zorla" => v.StartsWith("zayıf") ? ("ayak", 3) : v.StartsWith("sol") ? ("ayak", 1) : v.StartsWith("sağ") ? ("ayak", 2) : null,
+            _ => null,
+        };
+        return pick is { } x ? $"rakip {person} {x.Field} {x.Option}" : null;
+    }
+
+    /// <summary>Clears the opposition instructions in the game and writes the advised ones through the plugin. The game's
+    /// Opposition screen must be open, because the plugin learns the players' rows from it.</summary>
+    /// <summary>The editor IDs of the opponent's players on the game's Opposition screen (its predicted eleven), when the
+    /// plugin has seen that screen for this squad; null otherwise.</summary>
+    IReadOnlySet<int>? GameOppositionEleven(List<SquadPlayer> squad)
+    {
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return null;
+            var seen = bridge.ReadOppositionPlayers();
+            if (seen.Count == 0) return null;
+            var ids = squad.Where(sp => sp.Player.Id is int && GamePersonId(sp.Player) is long g && seen.Contains(g)).Select(sp => sp.Player.Id!.Value).ToHashSet();
+            return ids.Count >= 8 ? ids : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Our eleven as the game has it (Team Structure screen, read by the plugin): players found by the game's
+    /// person number (loaned-in players too), the game's position, and the in-possession role when its bits are known.</summary>
+    List<(SquadPlayer Player, PlayerPosition Position, string? Role)>? GameOwnEleven(List<SquadPlayer> squad)
+    {
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return null;
+            var rows = bridge.ReadOwnEleven();
+            if (rows.Count != 11) return null;
+            var byPerson = new Dictionary<long, SquadPlayer>();
+            foreach (var sp in squad) if (GamePersonId(sp.Player) is long g) byPerson[g] = sp;
+            var missing = rows.Select(r => r.Person).Where(g => !byPerson.ContainsKey(g)).ToHashSet();
+            if (missing.Count > 0)
+            {
+                if (!ReferenceEquals(personIndexSession, backend.Session)) { personIndexCache.Clear(); personIndexSession = backend.Session; }
+                foreach (var record in backend.Data?.Players ?? [])
+                {
+                    if (missing.All(personIndexCache.ContainsKey)) break;
+                    if (GamePersonId(record) is long g && missing.Contains(g)) personIndexCache[g] = record;
+                }
+                foreach (var g in missing)
+                    if (personIndexCache.TryGetValue(g, out var p))
+                    {
+                        var sp = new SquadPlayer(backend.Session.Players.Reload(p.Address) ?? p, null);
+                        squad.Add(sp); byPerson[g] = sp;
+                    }
+            }
+            var result = new List<(SquadPlayer, PlayerPosition, string?)>();
+            foreach (var r in rows)
+            {
+                if (!byPerson.TryGetValue(r.Person, out var sp) || GamePosition(r.Position) is not { } pos) return null;
+                result.Add((sp, pos, RoleFromBits(bridge, r.InPossessionRole)));
+            }
+            return result;
+        }
+        catch { return null; }
+    }
+
+    static readonly Dictionary<long, PlayerRecord> personIndexCache = new();
+    static object? personIndexSession;
+
+    /// <summary>Adds to the squad the players of the game's predicted eleven who are not under contract with the club
+    /// (loaned in): they are found by the game's person number among all players.</summary>
+    void AddGameElevenPlayers(List<SquadPlayer> squad)
+    {
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return;
+            var seen = bridge.ReadOppositionPlayers();
+            if (seen.Count == 0) return;
+            var have = squad.Select(sp => GamePersonId(sp.Player)).OfType<long>().ToHashSet();
+            if (seen.Count(have.Contains) < 6) return; // not this club's screen
+            var missing = seen.Where(g => !have.Contains(g)).ToHashSet();
+            if (missing.Count == 0) return;
+            if (!ReferenceEquals(personIndexSession, backend.Session)) { personIndexCache.Clear(); personIndexSession = backend.Session; }
+            foreach (var record in backend.Data?.Players ?? [])
+            {
+                if (missing.All(personIndexCache.ContainsKey)) break;
+                if (GamePersonId(record) is long g && missing.Contains(g)) personIndexCache[g] = record;
+            }
+            foreach (var g in missing)
+                if (personIndexCache.TryGetValue(g, out var p) && squad.All(sp => sp.Player.Id != p.Id))
+                    squad.Add(new SquadPlayer(backend.Session.Players.Reload(p.Address) ?? p, null));
+        }
+        catch { }
+    }
+
+    long? GamePersonId(PlayerRecord p)
+    {
+        try
+        {
+            var session = backend.Session;
+            uint index = Fm27Editor.Core.Players.WorkPermitTable.PersonIndexOf(session.Memory, session.Profile, p);
+            return index < 0x01000000 ? index | 0x01000000L : index;
+        }
+        catch { return null; }
+    }
+
+    void ApplyOpposition(List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> tips, Squad their)
+    {
+        if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge)
+        {
+            FocusSay("Antrenman eklentisi kurulu değil: Antrenman Merkezi → Eklentiyi kur.");
+            return;
+        }
+        // The game's Opposition screen lists its own predicted eleven, which can differ from ours, so the advice is worked
+        // out again for the players the plugin saw on that screen (each at his best position).
+        var seen = bridge.ReadOppositionPlayers();
+        var ids = new Dictionary<int, long>();
+        foreach (var sp in their.All)
+            if (sp.Player.Id is int pid && GamePersonId(sp.Player) is long gid) ids[pid] = gid;
+        var onScreen = their.All.Where(sp => sp.Player.Id is int pid && ids.TryGetValue(pid, out var gid) && seen.Contains(gid)).ToList();
+        bool gameEleven = onScreen.Count >= 8;
+        if (gameEleven)
+            tips = PlayerTips(new Squad(onScreen.Select(sp => (sp.Player, BestPosition(sp.Player))).ToList(), their.All));
+        var lines = new List<string> { "rakiptemizle" };
+        int players = 0;
+        foreach (var (p, _, list) in tips)
+        {
+            if (p.Id is not int pid2 || !ids.TryGetValue(pid2, out long id)) continue;
+            var cmds = list.Select(t => OppositionCommand(id, t)).OfType<string>().ToList();
+            if (cmds.Count > 0) { lines.AddRange(cmds); players++; }
+        }
+        if (lines.Count == 1) { FocusSay("Uygulanacak rakip talimatı yok."); return; }
+        bridge.Send([.. lines]);
+        FocusSay($"Rakip talimatları: önce temizlendi, sonra {players} oyuncuya {lines.Count - 1} talimat gönderildi"
+            + (gameEleven ? " (oyunun Rakip ekranındaki 11'e göre)." : ". Oyunun Rakip ekranı henüz görülmedi: önce oyunda Taktikler → Rakip'i açıp tekrar bas, yoksa oyunun tahmini 11'inde olmayanlar atlanır."));
+    }
+
+    /// <summary>The Tactics menu preset for the style and formation: the same style first, the same shape out of possession
+    /// first. Null when the menu has no preset with that formation in possession.</summary>
+    static (string Style, int StyleCode, string Name, string Key)? PickPreset(string style, string formation)
+    {
+        var shaped = Fm27Editor.Core.Training.TacticPresets.ForShape(formation).ToList();
+        if (shaped.Count == 0) return null;
+        return shaped.OrderBy(p => p.Style == style ? 0 : 1)
+            .ThenBy(p => p.Name.Split(" / ") is [var ip, var oop] && ip.Trim() == oop.Trim() ? 0 : 1).First();
+    }
+
+    void ApplyInstructions(IEnumerable<Instruction> values, string what, (string Style, int StyleCode, string Name, string Key)? preset = null)
+    {
+        if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge)
+        {
+            FocusSay("Antrenman eklentisi kurulu değil: Antrenman Merkezi → Eklentiyi kur.");
+            return;
+        }
+        var lines = new List<string>();
+        var skipped = new List<string>();
+        foreach (var v in values)
+        {
+            if (v.Name == "Zihniyet") continue;
+            if (Fm27Editor.Core.Training.TacticInstructions.Find(v.Name, v.Value) is { } card)
+                lines.Add($"talimat {card.Id} {card.Index} {card.Count}");
+            else skipped.Add($"{v.Name}: {v.Value}");
+        }
+        if (lines.Count == 0 && preset is null) { FocusSay("Uygulanacak talimat yok."); return; }
+        // The preset sets its own mentality, roles and instructions, so it goes first and the instructions follow it.
+        if (preset is { } p) lines.Insert(0, Fm27Editor.Core.Training.TacticPresets.Command(p));
+        bridge.Send([.. lines]);
+        string mentality = values.FirstOrDefault(v => v.Name == "Zihniyet")?.Value ?? "";
+        FocusSay($"{what}: " + (preset is { } q ? $"diziliş {q.Name} ({q.Style}) ve " : "") + $"{lines.Count - (preset is null ? 0 : 1)} talimat oyuna gönderildi (Taktikler ekranı açık olmalı)."
+            + (skipped.Count > 0 ? $" Uygulanamayan: {string.Join(", ", skipped)}." : "")
+            + (preset is not null && mentality.Length > 0 ? $" Zihniyeti oyunda '{mentality}' yap; rolleri hazır ayar kurdu, kontrol et." : "")
+            + " Continue in FM to see updates.");
     }
 }

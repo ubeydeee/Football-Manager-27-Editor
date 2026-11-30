@@ -1,0 +1,982 @@
+// In-game half of the Training Center. Compiled on the user's machine against the BepInEx interop assemblies of their own
+// game build (TrainingPluginBuilder), because those assemblies are generated from the game and cannot be shipped.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using BepInEx;
+using BepInEx.Unity.IL2CPP;
+using HarmonyLib;
+using FM.GamePlugin;
+using SI.Interop;
+using TypedValue = SI.Core.TypedValue;
+using DateTime = System.DateTime;
+
+namespace FMAsistan
+{
+    [BepInPlugin("tr.fm27editor.antrenman", "FM27 Editor Antrenman", "1.0.0")]
+    public class AntrenmanPlugin : BasePlugin
+    {
+        internal static string LogPath;
+        internal static Dictionary<uint, string> Names = new();
+        internal static readonly object Lock = new();
+
+        public override void Load()
+        {
+            var dir = Path.Combine(Paths.BepInExRootPath, "FMAsistan");
+            Directory.CreateDirectory(dir);
+            LogPath = Path.Combine(dir, "gunluk.log");
+            try { if (File.Exists(LogPath) && new FileInfo(LogPath).Length > 2_000_000) File.Delete(LogPath); } catch {}
+            try {
+                foreach (var v in Enum.GetValues(typeof(InteropEventIDs)))
+                    Names[Convert.ToUInt32(v)] = v.ToString();
+            } catch (Exception e) { Log.LogWarning("Olay adlari okunamadi: " + e.Message); }
+            Write("=== Oturum basladi " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " (" + Names.Count + " olay adi)");
+
+            var h = new Harmony("tr.fm27editor.antrenman");
+            int ok = 0;
+            foreach (var m in typeof(GamePlugin).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+            {
+                try {
+                    if (m.Name == "SendEvent" && m.GetParameters().Length == 3) {
+                        h.Patch(m, prefix: new HarmonyMethod(typeof(AntrenmanPlugin).GetMethod(nameof(PreSendEvent)))); ok++;
+                    }
+                } catch (Exception e) { Log.LogError("Yama hatasi " + m.Name + ": " + e); }
+            }
+            foreach (var m in typeof(GamePlugin).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+            {
+                try {
+                    if (m.Name == "PerformChannelActions" && m.GetParameters().Length == 2) {
+                        h.Patch(m, prefix: new HarmonyMethod(typeof(AntrenmanPlugin).GetMethod(nameof(PrePerform)))); ok++;
+                    }
+                } catch (Exception e) { Log.LogError("Yama hatasi " + m.Name + ": " + e); }
+            }
+            if (File.Exists(Path.Combine(dir, "kanal.ac")))
+                foreach (var m in typeof(GamePlugin).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                {
+                    try {
+                        if (m.Name == "UpdateChannelData" && m.GetParameters().Length == 2) {
+                            h.Patch(m, prefix: new HarmonyMethod(typeof(AntrenmanPlugin).GetMethod(nameof(PreUpdate)))); ok++;
+                        }
+                    } catch (Exception e) { Log.LogError("Yama hatasi " + m.Name + ": " + e); }
+                }
+            foreach (var m in typeof(GameInteropSubsystem).GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public))
+            {
+                try {
+                    if (m.Name == "Tick" && m.GetParameters().Length == 0) {
+                        h.Patch(m, postfix: new HarmonyMethod(typeof(AntrenmanPlugin).GetMethod(nameof(PostTick)))); ok++;
+                    }
+                } catch (Exception e) { Log.LogError("Yama hatasi GIS.Tick: " + e); }
+            }
+            Log.LogInfo("FM27 Editor antrenman eklentisi hazir, " + ok + " yama. Kayit: " + LogPath);
+            Write("Yama sayisi: " + ok);
+        }
+
+        static string Name(uint id) => Names.TryGetValue(id, out var n) ? n : ("#" + id);
+
+        public static void PreSendEvent(uint __0, InteropReference __1, TypedValue __2)
+        {
+            try {
+                string tType = "-", tId = "-", dType = "-", dVal = "-";
+                if (__1 != null) {
+                    try { tType = __1.GetIl2CppType().FullName; } catch {}
+                    try { if (!IsOpponentTactic(__1)) lock (Lock) LastTargets[tType] = __1; } catch {}
+                    try { RememberIdentity(tType, __1.GetPersistentIdentity()); } catch {}
+                    try { tId = __1.GetPersistentIdentity(); } catch {}
+                }
+                if (__2 != null) {
+                    try { dType = __2.DataType?.FullName ?? "null"; } catch {}
+                    try { dVal = Dump(__2, 0); } catch (Exception e) { dVal = "!" + e.Message; }
+                }
+                var nm = Name(__0);
+                if (nm == "EventFmxBeginTrainingWeekEditFromCard") { TrainingEdit = true; TrainingWarm = true; }
+                else if (nm == "EventFmxCommitTrainingWeekFromCard" || nm == "EventFmxCancelTrainingWeekEditFromCard") TrainingEdit = false;
+                if (LogEvents) Write($"EVENT\t{Name(__0)}\t{__0}\thedef={tType}\tid={tId}\tveri[{dType}]={dVal}");
+            } catch (Exception e) { Write("HATA " + e.Message); }
+        }
+
+        static string DumpObj(Il2CppSystem.Object o, int depth)
+        {
+            if (o == null) return "null";
+            if (depth > 5) return "...";
+            string tn = "?";
+            try { tn = o.GetIl2CppType().Name; } catch {}
+            var ir = o.TryCast<InteropReference>();
+            if (ir != null) { string id = "?"; try { id = ir.GetPersistentIdentity(); } catch {} return tn + "(" + id + ")"; }
+            var tv = o.TryCast<TypedValue>();
+            if (tv != null) return Dump(tv, depth + 1);
+            var rec = o.TryCast<SI.Core.Record>();
+            if (rec != null) return tn + DumpDict(rec, depth + 1);
+            try { return tn + ":" + o.ToString(); } catch { return tn; }
+        }
+
+        static string DumpDict(object dict, int depth)
+        {
+            var sb = new System.Text.StringBuilder("{");
+            try {
+                var t = dict.GetType();
+                var ge = t.GetMethod("GetEnumerator", Type.EmptyTypes);
+                var en = ge.Invoke(dict, null);
+                var et = en.GetType();
+                var mn = et.GetMethod("MoveNext");
+                var cur = et.GetProperty("Current");
+                int n = 0;
+                while ((bool)mn.Invoke(en, null) && n < 60) {
+                    var kv = cur.GetValue(en);
+                    var kt = kv.GetType();
+                    var k = kt.GetProperty("Key")?.GetValue(kv) ?? kt.GetField("key")?.GetValue(kv);
+                    var v = kt.GetProperty("Value")?.GetValue(kv) ?? kt.GetField("value")?.GetValue(kv);
+                    string ks = "?"; try { ks = k?.ToString(); } catch {}
+                    string vs;
+                    if (v is Il2CppSystem.Object io) vs = DumpObj(io, depth); else vs = v?.ToString() ?? "null";
+                    if (n > 0) sb.Append(", ");
+                    sb.Append(ks).Append('=').Append(vs);
+                    n++;
+                }
+            } catch (Exception e) { sb.Append("!" + e.GetType().Name + ":" + e.Message); }
+            return sb.Append('}').ToString();
+        }
+
+        static string Dump(TypedValue tv, int depth)
+        {
+            if (tv == null) return "null";
+            if (depth > 5) return "...";
+            try { if (tv.IsNull) return "null"; } catch {}
+            Il2CppSystem.Object o = null;
+            try { o = tv.Get(); } catch {}
+            if (o == null) { try { return tv.AsString(); } catch { return "?"; } }
+            var rec = o.TryCast<SI.Core.Record>();
+            if (rec != null || o.TryCast<InteropReference>() != null) return DumpObj(o, depth);
+            var list = o.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+            if (list != null) {
+                var sb = new System.Text.StringBuilder("[");
+                for (int i = 0; i < list.Count && i < 80; i++) { if (i > 0) sb.Append(" | "); sb.Append(Dump(list[i], depth + 1)); }
+                return sb.Append(']').ToString();
+            }
+            try { return tv.AsString(); } catch { return DumpObj(o, depth); }
+        }
+
+        static string lastGeneric;
+        internal static bool LogEvents => File.Exists(Path.Combine(Path.GetDirectoryName(LogPath), "kayit.ac"));
+        internal static volatile bool TrainingEdit;
+        internal static long FullLogUntil = -1;
+        internal static int SessionId;
+        const uint SessionKey = 1198877028u;
+        static Dictionary<string, string> SavedIds;
+        static string IdsPath => Path.Combine(Path.GetDirectoryName(LogPath), "kimlikler.txt");
+
+        static void LoadIds()
+        {
+            if (SavedIds != null) return;
+            SavedIds = new();
+            try { foreach (var l in File.ReadAllLines(IdsPath)) { var p = l.Split('\t'); if (p.Length == 2) SavedIds[p[0]] = p[1]; } } catch {}
+        }
+
+        static void RememberIdentity(string type, string ident)
+        {
+            if (string.IsNullOrEmpty(ident)) return;
+            lock (Lock) {
+                LoadIds();
+                foreach (var part in ident.Split(',')) {
+                    var kv = part.Split(':');
+                    if (kv.Length == 2 && kv[0] == SessionKey.ToString() && int.TryParse(kv[1], out var sv) && sv != 0) SessionId = sv;
+                }
+                if (SavedIds.TryGetValue(type, out var old) && old == ident) return;
+                SavedIds[type] = ident;
+                try { File.WriteAllLines(IdsPath, System.Linq.Enumerable.Select(SavedIds, kv => kv.Key + "\t" + kv.Value)); } catch {}
+            }
+        }
+
+        static void ScanSession(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                var getItem = list.GetType().GetMethod("get_Item");
+                for (int i = 0; i < count && i < 20; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
+                    if (r == null) continue;
+                    var id = r.GetPersistentIdentity();
+                    foreach (var part in id.Split(',')) {
+                        var kv = part.Split(':');
+                        if (kv.Length == 2 && kv[0] == SessionKey.ToString() && int.TryParse(kv[1], out var sv) && sv != 0) { SessionId = sv; Write("Oturum kimligi bulundu: " + sv); return; }
+                    }
+                }
+            } catch {}
+        }
+
+        static readonly HashSet<string> Interesting = new() { "FM.UI.CalendarReference", "FM.UI.TeamTacticReference", "FM.UI.TeamTrainingReference", "FM.UI.PlayerTrainingReference", "FM.UI.TacticReference" };
+        static int captureCalls;
+        static void CaptureRefs(object[] args)
+        {
+            try {
+                if ((++captureCalls & 3) != 0) return;
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                var getItem = list.GetType().GetMethod("get_Item");
+                for (int i = 0; i < count && i < 40; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
+                    if (r == null) continue;
+                    string tn; try { tn = r.GetIl2CppType().FullName; } catch { continue; }
+                    if (!Interesting.Contains(tn)) continue;
+                    if (IsOpponentTactic(r)) continue;
+                    bool isNew;
+                    lock (Lock) { isNew = !LastTargets.ContainsKey(tn); LastTargets[tn] = r; }
+                    if (isNew) { Write("Oyundan referans yakalandi: " + tn + " = " + r.GetPersistentIdentity()); try { RememberIdentity(tn, r.GetPersistentIdentity()); } catch {} }
+                }
+            } catch {}
+        }
+
+        // ---- Bizim taktik ----
+        // When the Team Instructions screen opens, the game sends each in-possession card's value followed by the card's
+        // icon name, which says which card it is. The out-of-possession values come as a block of labels right before the
+        // block of icons, in the order Pres Odağı, Kaleci Top Dağıtımı - Kısa, Baskı Hattı, Savunma Hattı, Savunma Hattı
+        // Hareketliliği, Pres Şiddeti, Savunma Geçişi. The editor checks every value against the card's options.
+        static readonly (string Key, string Name)[] IpIcons = {
+            ("directness", "Pas Anlayışı"), ("tempo", "Tempo"), ("team-width", "Hücum Genişliği"), ("attacking-transition", "Hücum Geçişi"),
+            ("creative-freedom", "Maç İçindeki Serbestlik"), ("time-wasting", "Zaman Geçirme"), ("play-for-set-pieces", "Duran Top Kazanmaya Çalış"),
+            ("patience", "Sabır"), ("shots-from-distance", "Uzaktan Şutlar"), ("cross-location", "Orta Açış Şekli"), ("dribbling", "Dripling"),
+            ("supporting-runs", "Destek Koşuları"), ("progress-through", "Oynanacak Bölge"), ("passing-reception", "Pas Karşılama"),
+            ("build-up-strategy", "Oyun Kurulumu Stratejisi"), ("goal-kicks", "Aut Atışları"), ("gk-distrubition--speed", "Kalecinin Topu Oyuna Sokması (Hız)"),
+            ("gk-distrubition--distrubute-to", "Kalecinin Topu Oyuna Sokması"),
+        };
+        static readonly Dictionary<string, string> TacticValues = new();
+
+        static void CaptureTactic(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count < 10) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                var labels = new List<string>();
+                var tokens = new List<string>(); int firstIcon = -1, lastIcon = -1;
+                bool changed = false, oopDone = false;
+                for (int i = 0; i < count; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var tv = GetMember(it, "Item2") as TypedValue;
+                    if (tv == null) continue;
+                    string v;
+                    try {
+                        if (tv.IsNull) continue;
+                        string dt = null; try { dt = tv.DataType?.Name; } catch {}
+                        if (dt == null || !dt.Contains("String")) continue;
+                        v = tv.AsString();
+                    } catch { continue; }
+                    if (string.IsNullOrEmpty(v)) continue;
+                    if (v.StartsWith("tactic_icons-")) {
+                        if (v.Contains("-in-possession-")) {
+                            foreach (var (key, name) in IpIcons)
+                                if (v.Contains(key)) {
+                                    if (labels.Count > 0) lock (Lock) TacticValues[name] = labels[labels.Count - 1];
+                                    if (firstIcon < 0) firstIcon = tokens.Count;
+                                    tokens.Add("@" + name); lastIcon = tokens.Count; changed = true; break;
+                                }
+                        } else if (!oopDone && v.Contains("out-of-possession-overview-line-of-engagement") && labels.Count > 0) {
+                            // The order of this block is not fixed, so the raw labels go to the editor, which lines them up
+                            // with the cards by their options.
+                            lock (Lock) TacticValues["#OOP"] = string.Join("|", labels.Skip(Math.Max(0, labels.Count - 9)));
+                            oopDone = true; changed = true;
+                        }
+                        continue;
+                    }
+                    if (v.Any(char.IsLetter) && !v.Contains("Reference") && !v.StartsWith("[")) { labels.Add(v); tokens.Add(v.Replace("|", "/")); }
+                }
+                if (firstIcon >= 0) {
+                    // The labels and icons in their order: the cards' values sometimes come as one block before the
+                    // icons, so the editor lines them up by the cards' options.
+                    int from = Math.Max(0, firstIcon - 30);
+                    lock (Lock) TacticValues["#IPSEQ"] = string.Join("|", tokens.Skip(from).Take(lastIcon - from));
+                }
+                if (changed) {
+                    var lines = new List<string> { "# " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") };
+                    lock (Lock) foreach (var kv in TacticValues) lines.Add(kv.Key + "\t" + kv.Value);
+                    File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "taktik.txt"), lines);
+                }
+            } catch (Exception e) { Write("HATA taktik " + e.GetType().Name + " " + e.Message); }
+        }
+
+        // ---- Rol menusu ----
+        // A role drop-down of the Team Structure screen sends its options with the role bits (909647904), the role's
+        // name (909713440), its short name (1466127682) and the phase (1265792339: True in possession). They are
+        // collected into roller.txt so the editor can name the role bits it reads from the tactic.
+        static readonly Dictionary<string, string> RoleNames = new();
+
+        static void CaptureRoleMenu(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count == 0) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                bool changed = false;
+                for (int i = 0; i < count; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    changed |= ScanRoleValue(GetMember(it, "Item2") as TypedValue);
+                }
+                if (changed) SaveRoleNames();
+            } catch (Exception e) { Write("HATA rol " + e.GetType().Name + " " + e.Message); }
+        }
+
+        static bool ScanRoleValue(TypedValue tv)
+        {
+            if (tv == null) return false;
+            try { if (tv.IsNull) return false; } catch { return false; }
+            string dt = null; try { dt = tv.DataType?.Name; } catch {}
+            if (dt == null || !(dt.Contains("List") || dt.Contains("DynamicReference"))) return false;
+            string shallow; try { shallow = Dump(tv, 0); } catch { return false; }
+            if (!shallow.Contains("1349481322") && !shallow.Contains("909647904") && !shallow.Contains("1466127682")) return false;
+            string d; try { d = Dump(tv, -10); } catch { return false; }
+            bool changed = false;
+            // The drop-down's options: 1903577654=DynamicReference{1349481322=<bits>, ..., 909713440=<name>}. The
+            // phase is not in them; the editor tells it from the role's name.
+            const string ok = "1903577654=DynamicReference{1349481322=";
+            for (int at = d.IndexOf(ok); at >= 0; at = d.IndexOf(ok, at + 1)) {
+                int b0 = at + ok.Length, e = d.IndexOf(',', b0); if (e < 0) break;
+                int nm = d.IndexOf("909713440=", e); int nextItem = d.IndexOf(ok, e);
+                if (nm < 0 || (nextItem >= 0 && nm > nextItem)) continue;
+                int n0 = nm + 10, n1 = d.IndexOfAny(new[] { ',', '}' }, n0); if (n1 < 0) break;
+                string bits = d.Substring(b0, e - b0), name = d.Substring(n0, n1 - n0);
+                if (!ulong.TryParse(bits, out _) || name.Length == 0) continue;
+                string key = "?\t" + bits + "|" + name;
+                lock (Lock) if (!RoleNames.ContainsKey(key)) { RoleNames[key] = "\t" + name; changed = true; }
+            }
+            const string bk = "909647904=", nk = ", 909713440=";
+            for (int at = d.IndexOf(bk); at >= 0; at = d.IndexOf(bk, at + 1)) {
+                int b0 = at + bk.Length, e = d.IndexOf(',', b0); if (e < 0) break;
+                if (string.CompareOrdinal(d, e, nk, 0, nk.Length) != 0) continue;
+                int n0 = e + nk.Length, n1 = d.IndexOfAny(new[] { ',', '}' }, n0); if (n1 < 0) break;
+                string bits = d.Substring(b0, e - b0), name = d.Substring(n0, n1 - n0);
+                int start = d.LastIndexOf("{844321568=", at); if (start < 0) start = Math.Max(0, at - 400);
+                string seg = d.Substring(start, at - start);
+                int ph = seg.LastIndexOf("1265792339="), ab = seg.LastIndexOf("1466127682=");
+                if (ph < 0) continue;
+                string phase = seg.Substring(ph + 11).StartsWith("True") ? "TS" : "TR";
+                string abbr = "";
+                if (ab >= 0) { int a0 = ab + 11, a1 = seg.IndexOf(',', a0); abbr = a1 < 0 ? "" : seg.Substring(a0, a1 - a0); }
+                string key = phase + "\t" + bits + "|" + name;
+                lock (Lock) if (!RoleNames.ContainsKey(key)) { RoleNames[key] = abbr + "\t" + name; changed = true; }
+            }
+            return changed;
+        }
+
+        static void SaveRoleNames()
+        {
+            var path = Path.Combine(Path.GetDirectoryName(LogPath), "roller.txt");
+            var all = new Dictionary<string, string>();
+            try { foreach (var l in File.ReadAllLines(path)) { var p = l.Split('\t'); if (p.Length == 4) all[p[0] + "\t" + p[1] + "|" + p[3]] = p[2] + "\t" + p[3]; } } catch {}
+            lock (Lock) foreach (var kv in RoleNames) all[kv.Key] = kv.Value;
+            File.WriteAllLines(path, all.Select(kv => kv.Key.Split('|')[0] + "\t" + kv.Value));
+            Write("ROL menusu: " + all.Count + " rol biliniyor");
+        }
+
+        // ---- Rakip talimatlari ----
+        // The opposition instructions screen opens, for every opponent player, a row of the player (PersonReference) and right
+        // after it a row of channels on the opponent's tactic (TeamTacticReference with side 1651271022:0), one channel per
+        // instruction. Writing an option to that channel is what the screen's drop-downs do.
+        internal const uint OiMarking = 1716476238, OiPress = 1865705799, OiTackle = 1512074089, OiFoot = 1161061664;
+        internal static readonly Dictionary<long, Dictionary<uint, ulong>> OiKeys = new();
+        internal static InteropReference OppTactic;
+        static bool OiDirty;
+        internal static readonly Dictionary<long, long> OiPositions = new();
+
+        static bool IsOpponentTactic(InteropReference r)
+        {
+            try { return r.GetIl2CppType().Name == "TeamTacticReference" && ("," + r.GetPersistentIdentity() + ",").Contains(",1651271022:0,"); }
+            catch { return false; }
+        }
+
+        static void CaptureOpposition(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count == 0) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                Dictionary<uint, ulong> pending = null; InteropReference pendingRef = null;
+                var batch = new Dictionary<long, Dictionary<uint, ulong>>(); InteropReference batchRef = null;
+                for (int i = 0; i < count; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    try {
+                        // The predicted eleven also arrives as one list value: person, position bits (1 GK, 4 DR, 8 DL,
+                        // 16 DC, 32 WBR, 64 WBL, 128 DM, 256 MR, 512 ML, 1024 MC, 2048 AMR, 4096 AML, 8192 AMC, 16384 ST,
+                        // plus 2^20 / 2^21 for the left / right one of a pair) and slot number.
+                        var tv = GetMember(it, "Item2") as TypedValue;
+                        if (tv != null && !tv.IsNull) {
+                            string dt = null; try { dt = tv.DataType?.Name; } catch {}
+                            if (dt != null && dt.Contains("List")) {
+                                string d = Dump(tv, 0);
+                                if (d.Contains("1836210208=") && d.Contains("1668237639=")) {
+                                    // Our own eleven (Team Structure screen): position bits, in-possession role and
+                                    // out-of-possession role bits, person and slot for each player.
+                                    var rows = new List<string>();
+                                    foreach (var part in d.Split(new[] { "DynamicReference{1835167823=" }, StringSplitOptions.None).Skip(1)) {
+                                        string F(string key) { int a = part.IndexOf(key + "="); if (a < 0) return null; a += key.Length + 1; int b = part.IndexOfAny(new[] { ',', '}' }, a); return b < 0 ? null : part.Substring(a, b - a); }
+                                        int pa = part.IndexOf("1886157170=PersonReference("); if (pa < 0) continue;
+                                        int pk2 = part.IndexOf("1685218662:", pa); int pe = part.IndexOf(')', pk2);
+                                        string person = pk2 < 0 || pe < 0 ? null : part.Substring(pk2 + 11, pe - pk2 - 11);
+                                        string pos = F("1349481321"), ip = F("1836210208"), oop = F("1668237639"), slot = F("1414752632");
+                                        if (person != null && pos != null && ip != null && oop != null && slot != null) rows.Add($"{person}\t{pos}\t{ip}\t{oop}\t{slot}");
+                                    }
+                                    if (rows.Count == 11) {
+                                        try { File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "kadro.txt"), new[] { "# " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") }.Concat(rows)); } catch {}
+                                    }
+                                }
+                                if (d.Contains("1414752632=")) {
+                                    var found = new Dictionary<long, long>();
+                                    // "...1685218662:<person>), 1349481321=<bits>, 1414752632=..." for every player
+                                    const string pk = "1685218662:", bk = "), 1349481321=", sk = ", 1414752632=";
+                                    for (int at = d.IndexOf(pk); at >= 0; at = d.IndexOf(pk, at + 1)) {
+                                        int e1 = d.IndexOf(')', at); if (e1 < 0) break;
+                                        if (string.CompareOrdinal(d, e1, bk, 0, bk.Length) != 0) continue;
+                                        int b0 = e1 + bk.Length, e2 = d.IndexOf(',', b0); if (e2 < 0) break;
+                                        if (string.CompareOrdinal(d, e2, sk, 0, sk.Length) != 0) continue;
+                                        if (long.TryParse(d.Substring(at + pk.Length, e1 - at - pk.Length), out var who) && long.TryParse(d.Substring(b0, e2 - b0), out var bits))
+                                            found[who] = bits;
+                                    }
+                                    if (found.Count >= 8) { lock (Lock) { OiPositions.Clear(); foreach (var kv in found) OiPositions[kv.Key] = kv.Value; } OiDirty = true; }
+                                }
+                            }
+                        }
+                    } catch {}
+                    var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
+                    if (r == null) continue;
+                    string tn; try { tn = r.GetIl2CppType().Name; } catch { continue; }
+                    if (tn == "PersonReference") {
+                        // The channel row comes first and the player row it belongs to right after it.
+                        if (pending == null) continue;
+                        long person = 0;
+                        foreach (var part in r.GetPersistentIdentity().Split(',')) {
+                            var kv = part.Split(':');
+                            if (kv.Length == 2 && kv[0] == "1685218662") long.TryParse(kv[1], out person);
+                        }
+                        if (person != 0) { batch[person] = pending; batchRef = pendingRef; }
+                        pending = null;
+                        continue;
+                    }
+                    if (tn != "TeamTacticReference" || !IsOpponentTactic(r)) { pending = null; continue; }
+                    var data = GetMember(it, "Item4");
+                    int dc = data == null ? 0 : (int)GetMember(data, "Count");
+                    if (dc == 0) continue;
+                    var gd = data.GetType().GetMethod("get_Item");
+                    var keys = new Dictionary<uint, ulong>();
+                    for (int j = 0; j < dc; j++) {
+                        var cd = (ChannelData)gd.Invoke(data, new object[] { j });
+                        if (!uint.TryParse(cd.property.ToString(), out var prop) || !ulong.TryParse(cd.key.ToString(), out var kv2)) continue;
+                        if (prop == OiMarking || prop == OiPress || prop == OiTackle || prop == OiFoot) keys[prop] = kv2;
+                    }
+                    if (keys.Count == 4) { pending = keys; pendingRef = r; } else pending = null;
+                }
+                if (batch.Count > 0) {
+                    // A batch with most of an eleven is the screen being (re)built: it replaces what was seen before, so
+                    // players of an earlier opponent or an earlier prediction drop out. A smaller batch is a row refresh.
+                    lock (Lock) {
+                        if (batch.Count >= 8) OiKeys.Clear();
+                        foreach (var kv in batch) { if (!OiKeys.ContainsKey(kv.Key)) Write($"RAKIP oyuncu {kv.Key} kanallari yakalandi"); OiKeys[kv.Key] = kv.Value; }
+                        OppTactic = batchRef;
+                    }
+                    OiDirty = true;
+                }
+                if (OiDirty) {
+                    OiDirty = false;
+                    // The players on the game's Opposition screen, for the editor (it writes advice only for them).
+                    try { lock (Lock) File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "rakip.txt"),
+                        OiKeys.Keys.Select(k => OiPositions.TryGetValue(k, out var pos) ? k + "\t" + pos : k.ToString())); } catch {}
+                }
+            } catch (Exception e) { Write("HATA rakip " + e.GetType().Name + " " + e.Message); }
+        }
+
+        static readonly string[][] OiLabels = {
+            new[] { "-", "Hiçbir zaman", "Her zaman" },          // Sıkı Markaj
+            new[] { "-", "Hiçbir Zaman", "Her Zaman" },          // Pres Şiddeti
+            new[] { "-", "Normal", "Hafif", "Sert" },            // Topa Hamle
+            new[] { "-", "Sol Ayak", "Sağ Ayak", "Zayıf Ayak" }, // Ayağı Kullanmaya Zorla
+        };
+
+        static void SetOpposition(GameInteropSubsystem gp, long person, string field, int option)
+        {
+            int f = field switch { "markaj" => 0, "pres" => 1, "hamle" => 2, "ayak" => 3, _ => throw new Exception("alan: markaj|pres|hamle|ayak") };
+            uint prop = new[] { OiMarking, OiPress, OiTackle, OiFoot }[f];
+            if (option < 0 || option >= OiLabels[f].Length) throw new Exception("secenek disi " + option);
+            ulong key;
+            lock (Lock) {
+                if (!OiKeys.TryGetValue(person, out var keys)) throw new Exception("rakip oyuncu " + person + " gorulmedi (Rakip ekranini ac)");
+                key = keys[prop];
+            }
+            var m = typeof(GameInteropSubsystem).GetMethods().First(x => x.Name == "UpdateChannelData" && x.GetParameters().Length == 2);
+            var keyType = m.GetParameters()[0].ParameterType;
+            object k;
+            try { k = Activator.CreateInstance(keyType, new object[] { key }); }
+            catch {
+                k = Activator.CreateInstance(keyType);
+                var f2 = keyType.GetField("m_key", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                f2.SetValue(k, Convert.ChangeType(key, f2.FieldType));
+            }
+            if (k.ToString() != key.ToString()) Write($"RAKIP uyari anahtar {k} != {key}");
+            var dr = new SI.Bindable.DynamicReference();
+            dr[1886680684u] = TypedValue.Create(option);
+            dr[1903577654u] = TypedValue.Create(OiLabels[f][option]);
+            m.Invoke(gp, new object[] { k, TypedValue.Create<SI.Bindable.DynamicReference>(dr) });
+        }
+
+        // ---- Fikstur ----
+        internal static SortedDictionary<int, (int home, int away)> Fixtures; // key: packed date >> 8
+        internal static int MyTeam;
+        static string FixPath => Path.Combine(Path.GetDirectoryName(LogPath), "fikstur.txt");
+        static void LoadFixtures()
+        {
+            if (Fixtures != null) return;
+            Fixtures = new();
+            try {
+                foreach (var l in File.ReadAllLines(FixPath)) {
+                    var p = l.Split('\t');
+                    if (p.Length >= 3 && int.TryParse(p[0], out var d)) Fixtures[d] = (int.Parse(p[1]), int.Parse(p[2]));
+                    else if (p.Length == 2 && p[0] == "takim") MyTeam = int.Parse(p[1]);
+                }
+            } catch {}
+        }
+        static void SaveFixtures()
+        {
+            try {
+                var lines = new List<string> { "takim\t" + MyTeam };
+                foreach (var kv in Fixtures) lines.Add(kv.Key + "\t" + kv.Value.home + "\t" + kv.Value.away + "\t" + DateOfPacked(kv.Key).ToString("yyyy-MM-dd"));
+                File.WriteAllLines(FixPath, lines);
+            } catch {}
+        }
+        internal static System.DateTime DateOfPacked(int p) => new System.DateTime(p >> 9, 1, 1).AddDays((p & 511) - 1);
+        internal static int PackedOf(System.DateTime d) => (d.Year << 9) | d.DayOfYear;
+        static int fixCalls;
+        static void CaptureFixtures(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count == 0) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                bool changed = false;
+                for (int i = 0; i < count && i < 400; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
+                    if (r == null) continue;
+                    string id; try { id = r.GetPersistentIdentity(); } catch { continue; }
+                    if (!id.StartsWith("825307168:50,")) continue; // FixtureReference
+                    int date = 0, home = 0, away = 0, mine = 0;
+                    foreach (var part in id.Split(',')) {
+                        var kv = part.Split(':'); if (kv.Length != 2) continue;
+                        int v = int.Parse(kv[1]);
+                        switch (kv[0]) { case "1717859429": date = v >> 8; break; case "1718119764": home = v; break; case "1717663572": away = v; break; case "1668577396": mine = v; break; }
+                    }
+                    if (date == 0 || home == 0 || away == 0) continue;
+                    lock (Lock) {
+                        LoadFixtures();
+                        if (mine != 0 && MyTeam != mine && (home == mine || away == mine)) { MyTeam = mine; changed = true; }
+                        if (MyTeam != 0 && home != MyTeam && away != MyTeam) continue;
+                        if (!Fixtures.TryGetValue(date, out var old) || old.home != home || old.away != away) { Fixtures[date] = (home, away); changed = true; }
+                    }
+                }
+                if (changed) { lock (Lock) SaveFixtures(); if ((++fixCalls % 5) == 1) Write("Fikstur guncellendi: " + Fixtures.Count + " mac"); }
+            } catch {}
+        }
+
+        // ---- Planlayici ----
+        static readonly int[] TacticalPriority = { 2, 5, 7, 0, 1, 3, 4, 6 }; // Firsat Yaratma, Pres Yogunlugu, Top Rakipteyken Dizilis, ...
+        static readonly Dictionary<int, double> AreaWeight = new() { {2,1.0}, {5,1.0}, {7,0.5}, {0,0.2}, {1,0.2}, {3,0.2}, {4,0.2}, {6,0.2} };
+        static string TuPath => Path.Combine(Path.GetDirectoryName(LogPath), "yatkinlik.txt");
+        static Dictionary<int, int> LoadTu()
+        {
+            var d = new Dictionary<int, int>();
+            try { foreach (var l in File.ReadAllLines(TuPath)) { var p = l.Split('\t', ' '); if (p.Length >= 2 && int.TryParse(p[0], out var a) && int.TryParse(p[1], out var v)) d[a] = v; } } catch {}
+            return d;
+        }
+
+        static string DiffPath => Path.Combine(Path.GetDirectoryName(LogPath), "zorluk.txt");
+        static string MoodPath => Path.Combine(Path.GetDirectoryName(LogPath), "mutluluk.txt");
+        static Dictionary<System.DateTime, string> LoadDiff()
+        {
+            var d = new Dictionary<System.DateTime, string>();
+            try { foreach (var l in File.ReadAllLines(DiffPath)) { var p = l.Split('\t', ' '); if (p.Length >= 2 && System.DateTime.TryParseExact(p[0], "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out var dt)) d[dt.Date] = p[1].Trim().ToLowerInvariant(); } } catch {}
+            return d;
+        }
+        static bool MoodLow() { try { return File.ReadAllText(MoodPath).Trim().ToLowerInvariant().StartsWith("dusuk"); } catch { return false; } }
+
+        internal static List<string> MakePlan(System.DateTime start, int days, List<string> explain)
+        {
+            var diff = LoadDiff();
+            bool moodLow = MoodLow();
+            int bond = 0;
+            LoadFixtures();
+            var matches = new SortedSet<System.DateTime>();
+            foreach (var kv in Fixtures) matches.Add(DateOfPacked(kv.Key));
+            var tu = LoadTu();
+            // oncelik: zayif ve onemli alan once
+            var order = new List<int>(TacticalPriority);
+            if (tu.Count > 0) order.Sort((x, y) => Need(y, tu).CompareTo(Need(x, tu)));
+            var weekCount = new Dictionary<int, int>();
+            int rot = 0, dev = 0, streak = 0;
+            int[] devs = { 200, 201, 203, 202 };
+            var outp = new List<string>();
+            for (int i = 0; i < days; i++) {
+                var d = start.Date.AddDays(i);
+                if (d.DayOfWeek == DayOfWeek.Monday) weekCount.Clear();
+                if (matches.Contains(d)) { explain.Add(d.ToString("yyyy-MM-dd") + " mac gunu (dokunulmadi)"); continue; }
+                System.DateTime? prev = null, next = null;
+                foreach (var m in matches) { if (m < d) prev = m; else if (m > d && next == null) next = m; }
+                int sincePrev = prev.HasValue ? (int)(d - prev.Value).TotalDays : 99;
+                int toNext = next.HasValue ? (int)(next.Value - d).TotalDays : 99;
+                int[] s;
+                string why;
+                string nextDiff = next.HasValue && diff.TryGetValue(next.Value, out var nd) ? nd : "normal";
+                if (sincePrev > 1 && toNext > 2 && streak >= 4 && d.DayOfWeek != DayOfWeek.Monday) {
+                    s = new[] { 301, 300, 400 }; streak = 0;
+                    outp.AddRange(Lines(d, s)); explain.Add(Explain(d, s, "4 gun ust uste calisma: dinlenme gunu")); continue;
+                }
+                int[] Prep() => nextDiff == "zor" ? new[] { 103, 105, 104 } : nextDiff == "kolay" ? new[] { 100, 101, 102 } : new[] { 102, 104, 106 };
+                int[] AfterMatch() => moodLow ? new[] { (bond++ % 2 == 0) ? 400 : 401, 301, 300 } : new[] { 301, 300, 300 };
+                if (sincePrev == 1 && toNext == 1) { var a0 = AfterMatch(); s = new[] { a0[0], a0[1], Prep()[1] }; why = "mac+1 ve mac-1: toparlanma + kisa hazirlik"; }
+                else if (sincePrev == 1) { s = AfterMatch(); why = moodLow ? "mac+1: mutluluk dusuk, kaynasma + rejenerasyon" : "mac+1: rejenerasyon, gerisi dinlenme"; }
+                else if (toNext == 1) { s = Prep(); why = "mac-1: mac hazirligi (" + nextDiff + " rakip)"; }
+                else if (toNext == 2 && nextDiff == "zor") { s = new[] { 7, 202, 4 }; why = "zor mac oncesi: savunma calismasi"; }
+                else if (toNext == 2 && sincePrev == 2) { s = new[] { PickTac(order, tu, weekCount, ref rot), PickTac(order, tu, weekCount, ref rot), 300 }; why = "mac+2 ve mac-2: iki taktik seansi, ucuncusu dinlenme"; }
+                else {
+                    int a = PickTac(order, tu, weekCount, ref rot), b = PickTac(order, tu, weekCount, ref rot);
+                    int third;
+                    if (sincePrev == 2 && toNext >= 4) third = 302;
+                    else if (toNext >= 5 && sincePrev >= 4 && streak == 2) third = 303;
+                    else third = devs[dev++ % devs.Length];
+                    s = new[] { a, b, third };
+                    why = toNext >= 6 ? "macsiz donem: taktik yukleme" : "normal gun: zayif alanlara taktik";
+                }
+                if (sincePrev == 1 || s[0] == 300 || s[1] == 300) streak = 0; else streak++;
+                outp.AddRange(Lines(d, s));
+                explain.Add(Explain(d, s, why));
+            }
+            return outp;
+        }
+        static double Need(int area, Dictionary<int, int> tu) => AreaWeight[area] * Math.Max(0, 51 - (tu.TryGetValue(area, out var v) ? v : 51)) + (tu.TryGetValue(area, out var w) && w < 41 ? 20 * AreaWeight[area] : 0) + AreaWeight[area];
+        static int PickTac(List<int> order, Dictionary<int, int> tu, Dictionary<int, int> week, ref int rot)
+        {
+            for (int k = 0; k < order.Count; k++) {
+                int a = order[(rot + k) % order.Count];
+                int limit = (tu.TryGetValue(a, out var v) && v < 41) ? 2 : 1;
+                if (tu.Count == 0) limit = AreaWeight[a] >= 0.5 ? 2 : 1;
+                week.TryGetValue(a, out var c);
+                if (c < limit) { week[a] = c + 1; rot = (rot + k + 1) % order.Count; return a; }
+            }
+            return order[rot++ % order.Count];
+        }
+        static IEnumerable<string> Lines(System.DateTime d, int[] s) { for (int k = 0; k < 3; k++) yield return $"seans {d:yyyy-MM-dd} {k + 1} {s[k]} 0"; }
+        static string Explain(System.DateTime d, int[] s, string why) => $"{d:yyyy-MM-dd} {d.DayOfWeek}: {string.Join(", ", System.Linq.Enumerable.Select(s, SessionName))} ({why})";
+        internal static string SessionName(int id) => id switch {
+            0=>"Pas Stili",1=>"Oyun Kurma",2=>"Firsat Yaratma",3=>"Topa Sahipken Dizilis",4=>"Baski Hatti",5=>"Pres Yogunlugu",6=>"Pres Tuzagi",7=>"Top Rakipteyken Dizilis",
+            100=>"Presi Asma",101=>"Topu Ilerletme",102=>"Ucuncu Bolge",103=>"Defans Blogu",104=>"Defansif Yerlesim",105=>"Defansif Baski",106=>"Kornerler",107=>"Serbest Vuruslar",108=>"Penaltilar",
+            200=>"Bireysel Gelisim",201=>"Hucum Top Calismasi",202=>"Defans Top Calismasi",203=>"Topa Sahip Olma Top Calismasi",
+            300=>"Dinlenme",301=>"Rejenerasyon",302=>"Hafif Kondisyon",303=>"Kondisyon",304=>"Agir Kondisyon",400=>"Takim Kaynasmasi",401=>"Sosyal Yardimlasma", _=>"#"+id };
+
+        static InteropReference BuildRef(string type)
+        {
+            LoadIds();
+            string ident; lock (Lock) SavedIds.TryGetValue(type, out ident);
+            if (ident == null) return null;
+            if (SessionId == 0) throw new Exception("oturum kimligi henuz bulunamadi (bir ekran ac)");
+            var t = typeof(FM.UI.CalendarReference).Assembly.GetType(type);
+            if (t == null) throw new Exception("tip yok: " + type);
+            var pairT = typeof(InteropReference).GetNestedType("Pair") ?? typeof(InteropReference).Assembly.GetType("Pair") ?? typeof(InteropReference).Assembly.GetType("SI.Interop.Pair");
+            if (pairT == null) foreach (var x in typeof(InteropReference).Assembly.GetTypes()) if (x.Name == "Pair") { pairT = x; break; }
+            var listT = typeof(Il2CppSystem.Collections.Generic.List<>).MakeGenericType(pairT);
+            var list = Activator.CreateInstance(listT);
+            var add = listT.GetMethod("Add");
+            foreach (var part in ident.Split(',')) {
+                var kv = part.Split(':');
+                uint k = uint.Parse(kv[0]); int v = int.Parse(kv[1]);
+                if (k == SessionKey) v = SessionId;
+                add.Invoke(list, new object[] { Activator.CreateInstance(pairT, k, v) });
+            }
+            var obj = (InteropReference)Activator.CreateInstance(t, list);
+            Write("Referans olusturuldu: " + type + " = " + obj.GetPersistentIdentity());
+            return obj;
+        }
+        /// <summary>Writes from the UI to a game channel (role, system and other screen edits). Logged while "dinle" runs.</summary>
+        public static void PreUpdate(object[] __args)
+        {
+            try { if (ScanRoleValue(__args[1] as TypedValue)) SaveRoleNames(); } catch {}
+            try {
+                if (Now > FullLogUntil) return;
+                string act = "?", val = "?";
+                try {
+                    var ca = (ChannelAction)__args[0];
+                    act = $"key={ca.key.ToString()} ek={ca.additionalKey} mod={ca.mode}";
+                } catch (Exception e) { act = "!" + e.Message; }
+                try { val = Dump(__args[1] as TypedValue, 0); } catch (Exception e) { val = "!" + e.Message; }
+                Write($"YAZ\t{act}\tdeger={val}");
+            } catch (Exception e) { Write("HATA yaz " + e.Message); }
+        }
+
+        public static void PrePerform(object[] __args)
+        {
+            if (SessionId == 0) ScanSession(__args);
+            CaptureRefs(__args);
+            CaptureOpposition(__args);
+            CaptureTactic(__args);
+            CaptureRoleMenu(__args);
+            CaptureFixtures(__args);
+            if (Now > FullLogUntil && !(TrainingEdit && LogEvents)) return;
+            try {
+                var acts = __args[0];
+                int ac = acts == null ? 0 : (int)GetMember(acts, "Count");
+                if (ac > 0) {
+                    var getAct = acts.GetType().GetMethod("get_Item");
+                    for (int i = 0; i < ac && i < 200; i++) {
+                        var ca = (ChannelAction)getAct.Invoke(acts, new object[] { i });
+                        if (ca.mode == ChannelActionMode.SetData && !File.Exists(Path.Combine(Path.GetDirectoryName(LogPath), "hepsi.ac"))) continue;
+                        Write($"EYLEM\t{i}\tmod={ca.mode}\tkey={ca.key.ToString()}\tek={ca.additionalKey}");
+                    }
+                }
+            } catch (Exception e) { Write("HATA eylem " + e.GetType().Name + " " + e.Message); }
+            try {
+                var list = __args[1];
+                if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count == 0) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                for (int i = 0; i < count && i < 600; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var i1 = GetMember(it, "Item1");
+                    var i2 = GetMember(it, "Item2") as TypedValue;
+                    var i3 = GetMember(it, "Item3") as Il2CppSystem.Object;
+                    string data = "";
+                    try {
+                        var i4 = GetMember(it, "Item4");
+                        int dc = i4 == null ? 0 : (int)GetMember(i4, "Count");
+                        var gd = dc > 0 ? i4.GetType().GetMethod("get_Item") : null;
+                        for (int j = 0; j < dc && j < 200; j++) {
+                            var cd = (ChannelData)gd.Invoke(i4, new object[] { j });
+                            data += $" [{cd.property}:{cd.key.ToString()}]";
+                        }
+                    } catch (Exception e) { data = " !" + e.Message; }
+                    string line = $"KANAL\tch={i1}\thedef={(i3 != null ? DumpObj(i3, 3) : "null")}\tdeger={Dump(i2, 0)}\tveri={data}";
+                    if (line == lastGeneric) continue;
+                    lastGeneric = line;
+                    if (line.Length > 20000) line = line.Substring(0, 20000);
+                    Write(line);
+                }
+            } catch (Exception e) { Write("HATA perform " + e.GetType().Name + " " + e.Message); }
+        }
+
+        internal static Dictionary<string, InteropReference> LastTargets = new();
+        internal static Dictionary<string, uint> Ids = new();
+        static int tickCount;
+        static string CmdPath => Path.Combine(Path.GetDirectoryName(LogPath), "komut.txt");
+
+        static readonly Queue<string> Pending = new();
+        static readonly Queue<(long due, Action act)> Deferred = new();
+        static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+        static long Now => Clock.ElapsedMilliseconds;
+        internal static bool TrainingWarm;
+        static void Later(long delayFromPrev, Action a)
+        {
+            lock (Lock) {
+                long baseT = Now;
+                foreach (var d in Deferred) if (d.due > baseT) baseT = d.due;
+                Deferred.Enqueue((baseT + delayFromPrev, a));
+            }
+        }
+        public static void PostTick(GameInteropSubsystem __instance)
+        {
+            try {
+                ++tickCount;
+                if (Deferred.Count > 0) {
+                    Action act = null;
+                    lock (Lock) { if (Deferred.Peek().due <= Now) act = Deferred.Dequeue().act; }
+                    if (act != null) { try { act(); } catch (Exception e) { Write("UYGULA HATA ertelenen\t" + e.GetType().Name + ": " + e.Message); } }
+                    return;
+                }
+                if (Pending.Count > 0 && Deferred.Count == 0 && tickCount % 10 == 0) {
+                    var l = Pending.Dequeue();
+                    try { Execute(__instance, l); }
+                    catch (Exception e) { Write("UYGULA HATA\t" + l + "\t" + e.GetType().Name + ": " + e.Message); }
+                    return;
+                }
+                if (tickCount % 30 != 0) return;
+                if (tickCount == 30) Write("Tick calisiyor");
+                var p = CmdPath;
+                if (!File.Exists(p)) return;
+                string[] lines;
+                try { lines = File.ReadAllLines(p); File.Delete(p); } catch { return; }
+                foreach (var raw in lines) {
+                    var line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#")) continue;
+                    Pending.Enqueue(line);
+                }
+            } catch {}
+        }
+
+        static uint EventId(string nameOrId)
+        {
+            if (uint.TryParse(nameOrId, out var n)) return n;
+            if (Ids.Count == 0) foreach (var kv in Names) Ids[kv.Value] = kv.Key;
+            if (Ids.TryGetValue(nameOrId, out n)) return n;
+            if (Ids.TryGetValue("EventFmx" + nameOrId, out n)) return n;
+            throw new Exception("bilinmeyen olay " + nameOrId);
+        }
+
+        // Bicim: olay <OlayAdi> <HedefTipi> [int <sayi> | str <metin> | bool <d/y> | yok]
+        //        talimat+ <id>   talimat- <id>
+        static void Execute(GameInteropSubsystem gp, string line)
+        {
+            var a = line.Split(' ', 5, StringSplitOptions.RemoveEmptyEntries);
+            string ev, target; TypedValue val = null;
+            if (a[0] == "talimat+" || a[0] == "talimat-") {
+                ev = a[0] == "talimat+" ? "EventFmxQuickChangeTacticInstructionIncrement" : "EventFmxQuickChangeTacticInstructionDecrement";
+                target = "FM.UI.TeamTacticReference";
+                val = TypedValue.Create(int.Parse(a[1]));
+            } else if (a[0] == "olay") {
+                ev = a[1]; target = a[2].Contains('.') ? a[2] : "FM.UI." + a[2];
+                if (a.Length > 4) {
+                    if (a[3] == "int") val = TypedValue.Create(int.Parse(a[4]));
+                    else if (a[3] == "str") val = TypedValue.Create(a[4]);
+                    else if (a[3] == "bool") val = TypedValue.Create(a[4] == "d" || a[4] == "true");
+                }
+            } else if (a[0] == "otoplan" || a[0] == "planla") {
+                // otoplan <yyyy-mm-dd> <gun>  (planla = sadece plan.txt yazar)
+                var st = System.DateTime.ParseExact(a[1], "yyyy-MM-dd", null);
+                int days = a.Length > 2 ? int.Parse(a[2]) : 7;
+                var ex = new List<string>();
+                var lines = MakePlan(st, days, ex);
+                File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "plan.txt"), ex);
+                Write("PLAN " + lines.Count + " seans, " + Fixtures.Count + " mac biliniyor");
+                if (a[0] == "otoplan") foreach (var l in lines) Pending.Enqueue(l);
+                return;
+            } else if (a[0] == "rakip") {
+                // rakip <person id> <markaj|pres|hamle|ayak> <option>
+                long person = long.Parse(a[1]); string field = a[2]; int opt = int.Parse(a[3]);
+                Later(150, () => { SetOpposition(gp, person, field, opt); Write($"RAKIP\t{person}\t{field}\t{opt}"); });
+                return;
+            } else if (a[0] == "rakiptemizle") {
+                InteropReference opp; lock (Lock) opp = OppTactic;
+                if (opp == null) throw new Exception("rakip taktigi gorulmedi (Rakip ekranini ac)");
+                Later(50, () => gp.SendEvent(EventId("EventFmxOppositionInstructionsClear"), opp, TypedValue.Create(0)));
+                Later(600, () => Write("RAKIP temizlendi"));
+                return;
+            } else if (a[0] == "sablon") {
+                // sablon <style code> <base64 name> <base64 key>: the Tactics menu > Preferences preset (formation, roles, instructions)
+                InteropReference tt; lock (Lock) LastTargets.TryGetValue("FM.UI.TeamTacticReference", out tt);
+                if (tt == null) throw new Exception("taktik henuz gorulmedi (Taktikler ekranini ac)");
+                string B(string x) => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(x));
+                var dr = new SI.Bindable.DynamicReference();
+                dr[1886680684u] = TypedValue.Create(5);
+                dr[1903577654u] = TypedValue.Create(B(a[2]));
+                dr[1970170212u] = TypedValue.Create(int.Parse(a[1]));
+                dr[942940192u] = TypedValue.Create(B(a[3]));
+                var tv = TypedValue.Create<SI.Bindable.DynamicReference>(dr);
+                string key = B(a[3]);
+                Later(50, () => gp.SendEvent(EventId("EventFmxSetPresetTactic"), tt, tv));
+                Later(1500, () => Write("SABLON\t" + key));
+                return;
+            } else if (a[0] == "talimat") {
+                // talimat <id> <sira> <secenekSayisi>: karti en sola indirip <sira> kez saga alir.
+                InteropReference tt;
+                lock (Lock) LastTargets.TryGetValue("FM.UI.TeamTacticReference", out tt);
+                if (tt == null) throw new Exception("taktik henuz gorulmedi (Taktikler ekranini ac)");
+                int iid = int.Parse(a[1]), idx = int.Parse(a[2]), cnt = int.Parse(a[3]);
+                uint inc = EventId("EventFmxQuickChangeTacticInstructionIncrement"), dec = EventId("EventFmxQuickChangeTacticInstructionDecrement");
+                for (int k = 0; k < cnt; k++) Later(120, () => gp.SendEvent(dec, tt, TypedValue.Create(iid)));
+                for (int k = 0; k < idx; k++) Later(120, () => gp.SendEvent(inc, tt, TypedValue.Create(iid)));
+                Later(50, () => Write($"TALIMAT\t{iid}\t{idx}"));
+                return;
+            } else if (a[0] == "tara") {
+                // tara <id> [<id> ...]: her talimati en alta indirip adim adim en uste cikarir; ekrandaki deger adlari gunluge duser.
+                InteropReference tt;
+                lock (Lock) LastTargets.TryGetValue("FM.UI.TeamTacticReference", out tt);
+                if (tt == null) throw new Exception("taktik henuz gorulmedi (Takim Talimatlari ekranini ac)");
+                uint inc = EventId("EventFmxQuickChangeTacticInstructionIncrement"), dec = EventId("EventFmxQuickChangeTacticInstructionDecrement");
+                FullLogUntil = Now + 600_000;
+                foreach (var idText in a.Skip(1).SelectMany(x => x.Split(' ', StringSplitOptions.RemoveEmptyEntries))) {
+                    int iid = int.Parse(idText);
+                    for (int k = 0; k < 7; k++) Later(250, () => gp.SendEvent(dec, tt, TypedValue.Create(iid)));
+                    Later(900, () => Write($"TARA\t{iid}\t0"));
+                    for (int k = 1; k <= 6; k++) { int step = k; Later(100, () => gp.SendEvent(inc, tt, TypedValue.Create(iid))); Later(900, () => Write($"TARA\t{iid}\t{step}")); }
+                }
+                Later(500, () => { FullLogUntil = Now + 3000; Write("TARA bitti"); });
+                return;
+            } else if (a[0] == "dinle") {
+                int sec = a.Length > 1 ? int.Parse(a[1]) : 30;
+                FullLogUntil = Now + sec * 1000L;
+                Write("DINLE basladi " + sec + " sn");
+                return;
+            } else if (a[0] == "seans") {
+                // seans <yyyy-mm-dd> <slot1-3> <seansId> [mevcutId]
+                var d = System.DateTime.ParseExact(a[1], "yyyy-MM-dd", null);
+                int slot = int.Parse(a[2]) - 1;
+                int sid = int.Parse(a[3]);
+                int cur = a.Length > 4 ? int.Parse(a[4]) : 0;
+                InteropReference cal = null;
+                lock (Lock) LastTargets.TryGetValue("FM.UI.CalendarReference", out cal);
+                if (cal != null) Write("SEANS oyunun kendi takvim referansi kullaniliyor");
+                else { try { cal = BuildRef("FM.UI.CalendarReference"); } catch (Exception e) { Write("BuildRef basarisiz: " + e.Message); } }
+                if (cal == null) throw new Exception("takvim kimligi kayitli degil (antrenman takviminde bir kere elle duzenleme yap)");
+                long packed = ((long)((d.Year << 9) | d.DayOfYear)) << 8;
+                var fld = typeof(GameDate).GetField("m_packedDate");
+                GameDate MakeGd(long v) { object box = new GameDate(); fld.SetValue(box, Convert.ChangeType(v, fld.FieldType)); return (GameDate)box; }
+                var gd = MakeGd(packed);
+                long got = gd.Data1;
+                if (got != packed) { gd = MakeGd(packed >> 8); got = gd.Data1; }
+                Write("SEANS alan tipi " + fld.FieldType.Name);
+                Write($"SEANS tarih {a[1]} beklenen={packed} olusan={got}");
+                if (got != packed) throw new Exception("tarih olusturulamadi");
+                TypedValue dateTv = TypedValue.Create<GameDate>(gd);
+                var begin = new SI.Bindable.DynamicReference();
+                begin[1131498817u] = dateTv;
+                begin[1382758229u] = TypedValue.Create(slot);
+                begin[1330735726u] = TypedValue.Create(cur);
+                var conf = new SI.Bindable.DynamicReference();
+                conf[1330735726u] = TypedValue.Create(sid);
+                var beginTv = TypedValue.Create<SI.Bindable.DynamicReference>(begin);
+                var beginTv2 = TypedValue.Create<SI.Bindable.DynamicReference>(begin);
+                var confTv = TypedValue.Create<SI.Bindable.DynamicReference>(conf);
+                uint evBegin = EventId("EventFmxBeginTrainingWeekEditFromCard"), evSel = EventId("EventFmxSelectTrainingSession"),
+                     evConf = EventId("EventFmxConfirmTrainingSessionFromCard"), evCommit = EventId("EventFmxCommitTrainingWeekFromCard"),
+                     evCancel = EventId("EventFmxCancelTrainingWeekEditFromCard");
+                TypedValue NullTv() => TypedValue.Create<SI.Bindable.NullReference>(SI.Bindable.NullReference.Instance);
+                if (!TrainingWarm) {
+                    var warmTv = TypedValue.Create<SI.Bindable.DynamicReference>(begin);
+                    gp.SendEvent(evBegin, cal, warmTv);
+                    Write("SEANS isinma: pencere aciliyor");
+                    Later(1500, () => { gp.SendEvent(evCancel, cal, NullTv()); Write("SEANS isinma: pencere kapatildi"); TrainingWarm = true; });
+                    Later(1000, () => { gp.SendEvent(evBegin, cal, beginTv); gp.SendEvent(evSel, cal, beginTv2); Write("SEANS begin+select gonderildi"); });
+                } else {
+                    gp.SendEvent(evBegin, cal, beginTv);
+                    gp.SendEvent(evSel, cal, beginTv2);
+                    Write("SEANS begin+select gonderildi");
+                }
+                Later(400, () => { gp.SendEvent(evConf, cal, confTv); Write("SEANS confirm gonderildi " + sid); });
+                Later(300, () => { gp.SendEvent(evCommit, cal, NullTv()); Write("SEANS commit gonderildi"); });
+                return;
+            } else throw new Exception("bilinmeyen komut");
+            InteropReference tr;
+            lock (Lock) LastTargets.TryGetValue(target, out tr);
+            if (tr == null) tr = BuildRef(target);
+            if (tr == null) throw new Exception("hedef kimligi kayitli degil: " + target);
+            uint id = EventId(ev);
+            Write($"UYGULA\t{ev}\t{target}\t{(val == null ? "-" : Dump(val, 0))}");
+            gp.SendEvent(id, tr, val ?? TypedValue.Null);
+            Write("UYGULA TAMAM\t" + ev);
+        }
+
+        static object GetMember(object o, string name)
+        {
+            var t = o.GetType();
+            var p = t.GetProperty(name); if (p != null) return p.GetValue(o);
+            var f = t.GetField(name); if (f != null) return f.GetValue(o);
+            return null;
+        }
+
+        internal static void Write(string line)
+        {
+            lock (Lock) {
+                try { File.AppendAllText(LogPath, DateTime.Now.ToString("HH:mm:ss.fff") + "\t" + line + Environment.NewLine); } catch {}
+            }
+        }
+    }
+}

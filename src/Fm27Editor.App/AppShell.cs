@@ -378,6 +378,10 @@ public sealed partial class MainWindow
         ToolTip.SetTip(developmentCenter, "Oyuncu gelişimi ve kariyer planları");
         developmentCenter.Click += (_, _) => ShowDevelopmentCenter(null);
         right.Children.Add(developmentCenter);
+        var training = new Button { Content = "Antrenman Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
+        ToolTip.SetTip(training, "Fikstüre, taktiksel anlayışa ve morale göre antrenman planı; oyundaki takvime uygulanır");
+        training.Click += (_, _) => ShowTrainingCenter();
+        right.Children.Add(training);
         var assistant = new Button { Content = "Asistan", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
         ToolTip.SetTip(assistant, "Rakip analizi, oyuncu talimatları ve maç hazırlığı");
         assistant.Click += (_, _) => ShowAssistant();
