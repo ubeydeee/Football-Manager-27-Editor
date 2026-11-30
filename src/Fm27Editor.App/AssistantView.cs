@@ -199,10 +199,10 @@ public sealed partial class MainWindow
                 placed[i] = sp; taken.Add(sp.Player.Id!.Value); exact += 100;
             }
             var rest = pool.Where(x => !taken.Contains(x.Player.Id!.Value)).ToList();
-            var (score, picks) = AssignEleven(rest, formation);
+            var (restScore, restPicks) = AssignEleven(rest, formation);
             for (int i = 0; i < placed.Length; i++)
-                if (placed[i] is null && picks[i] is { } p && !taken.Contains(p.Player.Id!.Value)) { placed[i] = p; taken.Add(p.Player.Id!.Value); }
-            return (exact + score / 10, placed);
+                if (placed[i] is null && restPicks[i] is { } p && !taken.Contains(p.Player.Id!.Value)) { placed[i] = p; taken.Add(p.Player.Id!.Value); }
+            return (exact + restScore / 10, placed);
         }
         var picks = new SquadPlayer?[formation.Slots.Length];
         var used = new HashSet<int>();
