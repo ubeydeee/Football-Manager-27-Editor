@@ -1352,7 +1352,7 @@ public sealed partial class MainWindow
                 tipPanel.Children.Add(inner);
             }
             if (tips.Count > 0)
-                tipPanel.Children.Add(FocusButton("Rakip talimatlarını oyuna uygula", () => ApplyOpposition(tips)));
+                tipPanel.Children.Add(FocusButton("Rakip talimatlarını oyuna uygula", () => ApplyOpposition(tips, their)));
             report.Children.Add(DevCard("Rakip oyuncu talimatları (Taktikler → Rakip ekranında uygula; yazılmayanlar varsayılan kalsın)", tips.Count == 0 ? DevText("Özel talimat gerektiren oyuncu yok.", 13) : tipPanel));
             AddCard("Karşılaştırma (biz – rakip)", CompareSquads(my, their), UiKit.TextSecondary, "-");
             if (myWeak.Count > 0) AddCard("Kendi takımının zaafları (rakip bunları kullanabilir)", myWeak, UiKit.TextMuted, "-");
@@ -1483,31 +1483,46 @@ public sealed partial class MainWindow
 
     /// <summary>Clears the opposition instructions in the game and writes the advised ones through the plugin. The game's
     /// Opposition screen must be open, because the plugin learns the players' rows from it.</summary>
-    void ApplyOpposition(List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> tips)
+    long? GamePersonId(PlayerRecord p)
+    {
+        try
+        {
+            var session = backend.Session;
+            uint index = Fm27Editor.Core.Players.WorkPermitTable.PersonIndexOf(session.Memory, session.Profile, p);
+            return index < 0x01000000 ? index | 0x01000000L : index;
+        }
+        catch { return null; }
+    }
+
+    void ApplyOpposition(List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> tips, Squad their)
     {
         if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge)
         {
             FocusSay("Antrenman eklentisi kurulu değil: Antrenman Merkezi → Eklentiyi kur.");
             return;
         }
+        // The game's Opposition screen lists its own predicted eleven, which can differ from ours, so the advice is worked
+        // out again for the players the plugin saw on that screen (each at his best position).
+        var seen = bridge.ReadOppositionPlayers();
+        var ids = new Dictionary<int, long>();
+        foreach (var sp in their.All)
+            if (sp.Player.Id is int pid && GamePersonId(sp.Player) is long gid) ids[pid] = gid;
+        var onScreen = their.All.Where(sp => sp.Player.Id is int pid && ids.TryGetValue(pid, out var gid) && seen.Contains(gid)).ToList();
+        bool gameEleven = onScreen.Count >= 8;
+        if (gameEleven)
+            tips = PlayerTips(new Squad(onScreen.Select(sp => (sp.Player, BestPosition(sp.Player))).ToList(), their.All));
         var lines = new List<string> { "rakiptemizle" };
         int players = 0;
         foreach (var (p, _, list) in tips)
         {
-            long id;
-            try
-            {
-                var session = backend.Session;
-                uint index = Fm27Editor.Core.Players.WorkPermitTable.PersonIndexOf(session.Memory, session.Profile, p);
-                id = index < 0x01000000 ? index | 0x01000000L : index;
-            }
-            catch { continue; }
+            if (p.Id is not int pid2 || !ids.TryGetValue(pid2, out long id)) continue;
             var cmds = list.Select(t => OppositionCommand(id, t)).OfType<string>().ToList();
             if (cmds.Count > 0) { lines.AddRange(cmds); players++; }
         }
         if (lines.Count == 1) { FocusSay("Uygulanacak rakip talimatı yok."); return; }
         bridge.Send([.. lines]);
-        FocusSay($"Rakip talimatları: önce temizlendi, sonra {players} oyuncuya {lines.Count - 1} talimat gönderildi (oyunda Taktikler → Rakip ekranı açık olmalı). Oyunun tahmini 11'inde olmayan oyuncular atlanır.");
+        FocusSay($"Rakip talimatları: önce temizlendi, sonra {players} oyuncuya {lines.Count - 1} talimat gönderildi"
+            + (gameEleven ? " (oyunun Rakip ekranındaki 11'e göre)." : ". Oyunun Rakip ekranı henüz görülmedi: önce oyunda Taktikler → Rakip'i açıp tekrar bas, yoksa oyunun tahmini 11'inde olmayanlar atlanır."));
     }
 
     /// <summary>The Tactics menu preset for the style and formation: the same style first, the same shape out of possession

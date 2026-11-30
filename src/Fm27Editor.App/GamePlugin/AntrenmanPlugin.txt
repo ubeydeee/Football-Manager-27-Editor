@@ -236,6 +236,7 @@ namespace FMAsistan
         internal const uint OiMarking = 1716476238, OiPress = 1865705799, OiTackle = 1512074089, OiFoot = 1161061664;
         internal static readonly Dictionary<long, Dictionary<uint, ulong>> OiKeys = new();
         internal static InteropReference OppTactic;
+        static bool OiDirty;
 
         static bool IsOpponentTactic(InteropReference r)
         {
@@ -266,8 +267,11 @@ namespace FMAsistan
                         }
                         if (person != 0) {
                             bool isNew;
-                            lock (Lock) { isNew = !OiKeys.ContainsKey(person); OiKeys[person] = pending; OppTactic = pendingRef; }
-                            if (isNew) Write($"RAKIP oyuncu {person} kanallari yakalandi");
+                            lock (Lock) {
+                                if (OppTactic != null && pendingRef.GetPersistentIdentity() != OppTactic.GetPersistentIdentity()) OiKeys.Clear();
+                                isNew = !OiKeys.ContainsKey(person); OiKeys[person] = pending; OppTactic = pendingRef;
+                            }
+                            if (isNew) { Write($"RAKIP oyuncu {person} kanallari yakalandi"); OiDirty = true; }
                         }
                         pending = null;
                         continue;
@@ -284,6 +288,11 @@ namespace FMAsistan
                         if (prop == OiMarking || prop == OiPress || prop == OiTackle || prop == OiFoot) keys[prop] = kv2;
                     }
                     if (keys.Count == 4) { pending = keys; pendingRef = r; } else pending = null;
+                }
+                if (OiDirty) {
+                    OiDirty = false;
+                    // The players on the game's Opposition screen, for the editor (it writes advice only for them).
+                    try { lock (Lock) File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "rakip.txt"), OiKeys.Keys.Select(k => k.ToString())); } catch {}
                 }
             } catch (Exception e) { Write("HATA rakip " + e.GetType().Name + " " + e.Message); }
         }

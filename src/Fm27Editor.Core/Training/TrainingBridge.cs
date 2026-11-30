@@ -143,4 +143,14 @@ public sealed class TrainingBridge
         }
         catch (IOException) { return []; }
     }
+
+    /// <summary>The players (game person numbers) on the game's Opposition screen, as the plugin last saw it; empty when
+    /// the screen has not been opened since the game started.</summary>
+    public IReadOnlySet<long> ReadOppositionPlayers()
+    {
+        var path = Path.Combine(DataDirectory, "rakip.txt");
+        var set = new HashSet<long>();
+        try { foreach (var l in File.ReadAllLines(path)) if (long.TryParse(l.Trim(), out var v)) set.Add(v); } catch { }
+        return set;
+    }
 }
