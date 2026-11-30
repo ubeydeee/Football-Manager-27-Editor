@@ -160,9 +160,8 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Role bits of the game's Team Structure screen (one bit per role, a separate numbering in each phase), as
-    /// the game's own role drop-downs listed them on 30-11-2026 (Game Pass 27.1.1), matched to the editor's roles by the
-    /// name the game shows. Roles the opened menus did not list (wide and overlapping centre backs, attacking wing back,
-    /// box-to-box roles, free role, second striker) are not known yet.</summary>
+    /// the game's own role drop-downs listed them on 30-11-2026 (Game Pass 27.1.1, every position opened), matched to the
+    /// editor's roles by the name the game shows. All 40 in-possession and 39 out-of-possession roles.</summary>
     static readonly Dictionary<ulong, string> InPossessionRoleBits = new()
     {
         [1UL << 0] = "Goalkeeper", [1UL << 1] = "CentreBack", [1UL << 2] = "FullBack", [1UL << 3] = "WingBack",
@@ -173,6 +172,8 @@ public sealed partial class MainWindow
         [1UL << 35] = "HalfBack", [1UL << 40] = "FalseNine", [1UL << 43] = "PlaymakingWinger", [1UL << 44] = "InsideWingBack",
         [1UL << 45] = "WideForward", [1UL << 48] = "WideCentralMidfielder", [1UL << 49] = "InsideWinger", [1UL << 52] = "InsideFullBack",
         [1UL << 53] = "NoNonsenseGoalkeeper", [1UL << 55] = "PlaymakingWingBack", [1UL << 56] = "ChannelMidfielder", [1UL << 57] = "MidfieldPlaymaker",
+        [1UL << 6] = "WideMidfielder", [1UL << 16] = "BoxToBoxMidfielder", [1UL << 32] = "FreeRole", [1UL << 38] = "AdvancedWingBack",
+        [1UL << 41] = "SecondStriker", [1UL << 46] = "BoxToBoxPlaymaker", [1UL << 51] = "WideCentreBack", [1UL << 54] = "OverlappingCentreBack",
     };
 
     /// <summary>The same for the out-of-possession roles.</summary>
@@ -186,6 +187,12 @@ public sealed partial class MainWindow
         [1UL << 31] = "TrackingAttackingMidfielder", [1UL << 32] = "CentralOutletAttackingMidfielder", [1UL << 33] = "SplittingOutletAttackingMidfielder",
         [1UL << 38] = "Winger", [1UL << 39] = "TrackingWinger", [1UL << 40] = "InsideOutletWinger", [1UL << 41] = "WideOutletWinger",
         [1UL << 42] = "CentreForward", [1UL << 43] = "TrackingCentreForward", [1UL << 44] = "CentralOutletCentreForward",
+        [1UL << 6] = "WideCentreBack", [1UL << 12] = "WingBack", [1UL << 13] = "PressingWingBack", [1UL << 14] = "HoldingWingBack",
+        [1UL << 17] = "PressingDefensiveMidfielder", [1UL << 19] = "WideCoveringDefensiveMidfielder", [1UL << 35] = "WideMidfielder",
+        [1UL << 36] = "TrackingWideMidfielder", [1UL << 37] = "WideOutletWideMidfielder", [1UL << 45] = "SplittingOutletCentreForward",
+        // The game calls these "Dar Alanda Oynayan Stoper" and "Geniş Alanda Oynayan Stoper"; matched to the editor's two
+        // wide centre-back defending roles by meaning, not by name.
+        [1UL << 7] = "CoveringWideCentreBack", [1UL << 8] = "StoppingWideCentreBack",
     };
 
     /// <summary>The editor's role ID for in-possession role bits: by the name the game's own drop-down gave those bits
