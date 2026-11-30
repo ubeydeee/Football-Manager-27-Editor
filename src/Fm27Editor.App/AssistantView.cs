@@ -246,7 +246,9 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// The four opposition instructions of FM27 (Sıkı Markaj, Pres Şiddeti, Topa Hamle, Ayağı Kullanmaya Zorla) for every
-    /// opponent player, with the reason, then extra notes. Only settings that differ from the default are listed.
+    /// opponent player, with the reason, then extra notes. Only settings that differ from the default are listed. Guides agree
+    /// that showing onto a foot is a pressing aid against wide players, playmakers and strikers (sortitoutsi FM26 guide,
+    /// passion4fm cheat sheet, SI forum), so centre backs never get it, and they are pressed only when they are poor on the ball.
     /// </summary>
     List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> PlayerTips(Squad squad)
     {
@@ -274,7 +276,8 @@ public sealed partial class MainWindow
                 if (Val(PlayerAttribute.Kicking) <= 11 || Val(PlayerAttribute.Passing) <= 11)
                     tips.Add($"Pres Şiddeti: Her Zaman · ayakla zayıf (Ayakla Oyun {Val(PlayerAttribute.Kicking)}, Pas {Val(PlayerAttribute.Passing)}).");
             }
-            else if (Val(PlayerAttribute.Composure) <= 11 || Val(PlayerAttribute.FirstTouch) <= 11)
+            else if (position == DC ? Val(PlayerAttribute.Composure) <= 9 && Val(PlayerAttribute.Passing) <= 11
+                     : Val(PlayerAttribute.Composure) <= 11 || Val(PlayerAttribute.FirstTouch) <= 11)
                 tips.Add($"Pres Şiddeti: Her Zaman · baskı altında top kaybeder (Soğukkanlılık {Val(PlayerAttribute.Composure)}, İlk Kontrol {Val(PlayerAttribute.FirstTouch)}).");
             else if (playmaker && line != Line.Attack)
                 tips.Add("Pres Şiddeti: Her Zaman · oyunu kurmasına fırsat verme.");
@@ -288,9 +291,23 @@ public sealed partial class MainWindow
                 else if (Val(PlayerAttribute.Bravery) <= 11 || Val(PlayerAttribute.Balance) <= 11 || Val(PlayerAttribute.Strength) <= 9)
                     tips.Add($"Topa Hamle: Sert · ikili mücadelede zayıf (Cesaret {Val(PlayerAttribute.Bravery)}, Denge {Val(PlayerAttribute.Balance)}, Güç {Val(PlayerAttribute.Strength)}).");
 
+                // Showing onto a foot is a pressing instruction: it decides which side the presser closes from. It pays off
+                // against players who carry the ball forward with a strong foot (wide players, playmakers, strikers); a centre
+                // back or a holding player who only passes it short gains nothing from it, so they are left out.
                 int left = Val(PlayerAttribute.LeftFoot), right = Val(PlayerAttribute.RightFoot);
-                if (Math.Min(left, right) <= 10 && Math.Abs(left - right) >= 4)
-                    tips.Add($"Ayağı Kullanmaya Zorla: Zayıf Ayak ({(left < right ? "sol" : "sağ")} ayağı {Math.Min(left, right)}).");
+                int weakFoot = Math.Min(left, right);
+                bool leftSide = position is AML or ML or DL or WBL, rightSide = position is AMR or MR or DR or WBR;
+                bool wide = leftSide || rightSide;
+                bool carrier = wide || line == Line.Attack || position == AMC || playmaker || dribbler;
+                if (carrier && position != DC && weakFoot <= (wide ? 12 : 10) && Math.Abs(left - right) >= 5)
+                {
+                    string weakSide = left < right ? "sol" : "sağ";
+                    bool inverted = (leftSide && right > left) || (rightSide && left > right);
+                    string why = !wide ? "güçlü ayağına alıp şut/pas açısı bulmasın"
+                        : inverted ? "içe kat edip güçlü ayağıyla şut/pas atmasın, çizgiye it"
+                        : "çizgiden güçlü ayağıyla orta açmasın, içeri zayıf ayağına it";
+                    tips.Add($"Ayağı Kullanmaya Zorla: Zayıf Ayak ({weakSide} ayağı {weakFoot}) · {why}.");
+                }
             }
 
             var extra = new List<string>();
