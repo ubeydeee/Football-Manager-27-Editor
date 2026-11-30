@@ -129,13 +129,13 @@ public sealed partial class MainWindow
 
     /// <summary>An eleven for the formation: slot by slot, the fittest player who is not injured. With <paramref name="prefer"/>
     /// (the game's own predicted eleven), those players fill the slots first, as the game listed them, injured or not.</summary>
-    static List<SquadPlayer?> AutoEleven(List<SquadPlayer> squad, Formation formation, IReadOnlySet<int>? prefer = null)
+    static List<SquadPlayer?> AutoEleven(List<SquadPlayer> squad, Formation formation, IReadOnlySet<int>? prefer = null, IReadOnlyDictionary<int, PlayerPosition>? gamePositions = null)
     {
         var used = new HashSet<int>();
         var eleven = new List<SquadPlayer?>();
         if (prefer is not null)
         {
-            var (_, picks) = AssignEleven(squad.Where(x => prefer.Contains(x.Player.Id!.Value)).ToList(), formation);
+            var (_, picks) = AssignEleven(squad.Where(x => prefer.Contains(x.Player.Id!.Value)).ToList(), formation, gamePositions);
             foreach (var pk in picks) if (pk is not null) used.Add(pk.Player.Id!.Value);
             for (int i = 0; i < picks.Length; i++)
                 if (picks[i] is null)
@@ -157,11 +157,53 @@ public sealed partial class MainWindow
         return eleven;
     }
 
+    /// <summary>The editor position for the game's position bits (the low 16 bits; the high ones only say left or right).</summary>
+    static PlayerPosition? GamePosition(long bits) => (bits & 0xFFFF) switch
+    {
+        1 => GK, 4 => DR, 8 => DL, 16 => DC, 32 => WBR, 64 => WBL, 128 => DM, 256 => MR, 512 => ML, 1024 => MC,
+        2048 => AMR, 4096 => AML, 8192 => AMC, 16384 => ST, _ => null,
+    };
+
+    /// <summary>The game's position for each of the opponent's players in its predicted eleven (editor ID), when known.</summary>
+    Dictionary<int, PlayerPosition> GameElevenPositions(List<SquadPlayer> squad)
+    {
+        var result = new Dictionary<int, PlayerPosition>();
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return result;
+            var pos = bridge.ReadOppositionPositions();
+            if (pos.Count == 0) return result;
+            foreach (var sp in squad)
+                if (sp.Player.Id is int id && GamePersonId(sp.Player) is long g && pos.TryGetValue(g, out var bits) && GamePosition(bits) is { } p)
+                    result[id] = p;
+        }
+        catch { }
+        return result;
+    }
+
     /// <summary>Puts the given players (the game's predicted eleven) into the formation's slots: the pairs where a player
     /// knows the position best go first, so every player lands where the game would play him. The score (the summed
     /// position familiarity) tells which formation the eleven fits.</summary>
-    static (double Score, SquadPlayer?[] Picks) AssignEleven(List<SquadPlayer> pool, Formation formation)
+    static (double Score, SquadPlayer?[] Picks) AssignEleven(List<SquadPlayer> pool, Formation formation, IReadOnlyDictionary<int, PlayerPosition>? gamePositions = null)
     {
+        if (gamePositions is { Count: > 0 })
+        {
+            // The game said where each one plays: a player goes to a slot of exactly that position (score 100 each).
+            var placed = new SquadPlayer?[formation.Slots.Length];
+            var taken = new HashSet<int>();
+            double exact = 0;
+            for (int i = 0; i < formation.Slots.Length; i++)
+            {
+                var sp = pool.FirstOrDefault(x => !taken.Contains(x.Player.Id!.Value) && gamePositions.TryGetValue(x.Player.Id!.Value, out var gp) && gp == formation.Slots[i]);
+                if (sp is null) continue;
+                placed[i] = sp; taken.Add(sp.Player.Id!.Value); exact += 100;
+            }
+            var rest = pool.Where(x => !taken.Contains(x.Player.Id!.Value)).ToList();
+            var (score, picks) = AssignEleven(rest, formation);
+            for (int i = 0; i < placed.Length; i++)
+                if (placed[i] is null && picks[i] is { } p && !taken.Contains(p.Player.Id!.Value)) { placed[i] = p; taken.Add(p.Player.Id!.Value); }
+            return (exact + score / 10, placed);
+        }
         var picks = new SquadPlayer?[formation.Slots.Length];
         var used = new HashSet<int>();
         var pairs = (from i in Enumerable.Range(0, formation.Slots.Length)
@@ -796,6 +838,9 @@ public sealed partial class MainWindow
         var theirBacks = At(theirs, theirRoles, p => IsFullBack(p));
         if (theirBacks.Count(x => x.Role is "WingBack" or "AdvancedWingBack" or "PlaymakingWingBack") >= 2 && Get("Hücum Geçişi") is "Standart" or "Dağılımı Koru")
             Set("Hücum Geçişi", "Kontratak", "rakip bekler hücuma çıkan rollerde, arkalarında boşluk kalır");
+        // A counter-attacking transition and a keeper who slows the game down pull against each other.
+        if (Get("Hücum Geçişi") is "Kontratak" && Get("Kalecinin Topu Oyuna Sokması (Hız)") is "Tempoyu Düşür")
+            Set("Kalecinin Topu Oyuna Sokması (Hız)", "Topu Hızlıca Elden Çıkar", "kontratak seçildi; kaleci topu hızlı oyuna soksun");
         var theirWide = theirs.Eleven.Where(x => IsWideAttack(x.Position)).Select(x => RoleOf(x.Player, theirRoles)).Where(x => x is not null).ToList();
         int thInside = theirWide.Count(x => InsideWideRoles.Contains(x!)), thOutside = theirWide.Count(x => TrueWideRoles.Contains(x!));
         if (thInside > thOutside && Get("Pres Odağı") is "Dengeli")
@@ -1038,7 +1083,7 @@ public sealed partial class MainWindow
             var squad = ReadClubPlayers(club.Address);
             if (saveKey is null && club.Address != MyClubAddress()) AddGameElevenPlayers(squad);
             var auto = saveKey is null && club.Address != MyClubAddress() && GameOppositionEleven(squad) is { } onScreen
-                ? AutoEleven(squad, formation, onScreen)
+                ? AutoEleven(squad, formation, onScreen, GameElevenPositions(squad))
                 : AutoEleven(squad, formation);
             boxes.Clear(); slots.Clear(); roleBoxes.Clear();
 
@@ -1145,9 +1190,10 @@ public sealed partial class MainWindow
                 var pool = opponentSquad.Where(x => gameEleven.Contains(x.Player.Id!.Value)).ToList();
                 // Ties (a central midfielder fits a holding slot almost as well) go to the formation where more players
                 // stand in their own best position.
+                var gamePositions = GameElevenPositions(opponentSquad);
                 var best = Formations.OrderByDescending(f =>
                 {
-                    var (score, picks) = AssignEleven(pool, f);
+                    var (score, picks) = AssignEleven(pool, f, gamePositions);
                     return score + 3 * Enumerable.Range(0, picks.Length).Count(i => picks[i] is { } sp && BestPosition(sp.Player) == f.Slots[i]);
                 }).First();
                 if (!ReferenceEquals(best, theirFormation.SelectedItem))
@@ -1397,7 +1443,7 @@ public sealed partial class MainWindow
                 .Select(x => (double)x.Player.CurrentAbility).OrderByDescending(x => x).Take(7).DefaultIfEmpty(0).Average();
             double benchMine = BenchCa(my), benchTheirs = BenchCa(their);
             depth.Add($"Yedeklerin ortalama CA'sı (en iyi 7): biz {benchMine:0} - rakip {benchTheirs:0}.");
-            depth.Add(benchMine >= benchTheirs + 5 ? "Yedeklerin daha güçlü: tempolu oyna, 60. dakikadan sonra değişikliklerle farkı aç."
+            depth.Add(benchMine >= benchTheirs + 5 ? "Yedeklerin daha güçlü: 60. dakikadan sonra taze oyuncularla baskıyı artır, değişikliklerle farkı aç."
                 : benchTheirs >= benchMine + 5 ? "Rakibin yedekleri daha güçlü: maçı erken koparmaya çalış, son dakikalarda dikkatli ol."
                 : "Yedek kalitesi yakın.");
             var theirInjured = their.All.Where(x => x.Injury is not null).Select(x => $"{x.Player.DisplayName} ({x.Injury})").ToList();

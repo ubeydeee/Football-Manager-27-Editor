@@ -295,6 +295,7 @@ namespace FMAsistan
         internal static readonly Dictionary<long, Dictionary<uint, ulong>> OiKeys = new();
         internal static InteropReference OppTactic;
         static bool OiDirty;
+        internal static readonly Dictionary<long, long> OiPositions = new();
 
         static bool IsOpponentTactic(InteropReference r)
         {
@@ -313,6 +314,24 @@ namespace FMAsistan
                 var batch = new Dictionary<long, Dictionary<uint, ulong>>(); InteropReference batchRef = null;
                 for (int i = 0; i < count; i++) {
                     var it = getItem.Invoke(list, new object[] { i });
+                    try {
+                        // The predicted eleven also arrives as one list value: person, position bits (1 GK, 4 DR, 8 DL,
+                        // 16 DC, 32 WBR, 64 WBL, 128 DM, 256 MR, 512 ML, 1024 MC, 2048 AMR, 4096 AML, 8192 AMC, 16384 ST,
+                        // plus 2^20 / 2^21 for the left / right one of a pair) and slot number.
+                        var tv = GetMember(it, "Item2") as TypedValue;
+                        if (tv != null && !tv.IsNull) {
+                            string dt = null; try { dt = tv.DataType?.Name; } catch {}
+                            if (dt != null && dt.Contains("List")) {
+                                string d = Dump(tv, 0);
+                                if (d.Contains("1414752632=")) {
+                                    var found = new Dictionary<long, long>();
+                                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(d, @"1685218662:(\d+)\), 1349481321=(\d+), 1414752632="))
+                                        found[long.Parse(m.Groups[1].Value)] = long.Parse(m.Groups[2].Value);
+                                    if (found.Count >= 8) { lock (Lock) { OiPositions.Clear(); foreach (var kv in found) OiPositions[kv.Key] = kv.Value; } OiDirty = true; }
+                                }
+                            }
+                        }
+                    } catch {}
                     var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
                     if (r == null) continue;
                     string tn; try { tn = r.GetIl2CppType().Name; } catch { continue; }
@@ -354,7 +373,8 @@ namespace FMAsistan
                 if (OiDirty) {
                     OiDirty = false;
                     // The players on the game's Opposition screen, for the editor (it writes advice only for them).
-                    try { lock (Lock) File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "rakip.txt"), OiKeys.Keys.Select(k => k.ToString())); } catch {}
+                    try { lock (Lock) File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "rakip.txt"),
+                        OiKeys.Keys.Select(k => OiPositions.TryGetValue(k, out var pos) ? k + "\t" + pos : k.ToString())); } catch {}
                 }
             } catch (Exception e) { Write("HATA rakip " + e.GetType().Name + " " + e.Message); }
         }

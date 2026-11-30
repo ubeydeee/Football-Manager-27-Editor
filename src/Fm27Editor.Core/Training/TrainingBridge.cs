@@ -150,8 +150,27 @@ public sealed class TrainingBridge
     {
         var path = Path.Combine(DataDirectory, "rakip.txt");
         var set = new HashSet<long>();
-        try { foreach (var l in File.ReadAllLines(path)) if (long.TryParse(l.Trim(), out var v)) set.Add(v); } catch { }
+        try { foreach (var l in File.ReadAllLines(path)) if (long.TryParse(l.Split('\t')[0].Trim(), out var v)) set.Add(v); } catch { }
         return set;
+    }
+
+    /// <summary>The position the game gives each player of its predicted eleven on the Opposition screen, as position bits
+    /// (1 GK, 4 DR, 8 DL, 16 DC, 32 WBR, 64 WBL, 128 DM, 256 MR, 512 ML, 1024 MC, 2048 AMR, 4096 AML, 8192 AMC, 16384 ST;
+    /// 2^20 and 2^21 mark the left and right one of a pair).</summary>
+    public IReadOnlyDictionary<long, long> ReadOppositionPositions()
+    {
+        var path = Path.Combine(DataDirectory, "rakip.txt");
+        var map = new Dictionary<long, long>();
+        try
+        {
+            foreach (var l in File.ReadAllLines(path))
+            {
+                var p = l.Split('\t');
+                if (p.Length == 2 && long.TryParse(p[0], out var id) && long.TryParse(p[1], out var pos)) map[id] = pos;
+            }
+        }
+        catch { }
+        return map;
     }
 
     /// <summary>The team instructions of the tactic in the game, as the plugin last read them from the Team Instructions
