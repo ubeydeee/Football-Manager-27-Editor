@@ -250,21 +250,29 @@ namespace FMAsistan
                 int count = (int)GetMember(list, "Count");
                 if (count == 0) return;
                 var getItem = list.GetType().GetMethod("get_Item");
-                long person = 0;
+                Dictionary<uint, ulong> pending = null; InteropReference pendingRef = null;
                 for (int i = 0; i < count; i++) {
                     var it = getItem.Invoke(list, new object[] { i });
                     var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
                     if (r == null) continue;
                     string tn; try { tn = r.GetIl2CppType().Name; } catch { continue; }
                     if (tn == "PersonReference") {
-                        person = 0;
+                        // The channel row comes first and the player row it belongs to right after it.
+                        if (pending == null) continue;
+                        long person = 0;
                         foreach (var part in r.GetPersistentIdentity().Split(',')) {
                             var kv = part.Split(':');
                             if (kv.Length == 2 && kv[0] == "1685218662") long.TryParse(kv[1], out person);
                         }
+                        if (person != 0) {
+                            bool isNew;
+                            lock (Lock) { isNew = !OiKeys.ContainsKey(person); OiKeys[person] = pending; OppTactic = pendingRef; }
+                            if (isNew) Write($"RAKIP oyuncu {person} kanallari yakalandi");
+                        }
+                        pending = null;
                         continue;
                     }
-                    if (person == 0 || tn != "TeamTacticReference" || !IsOpponentTactic(r)) { person = 0; continue; }
+                    if (tn != "TeamTacticReference" || !IsOpponentTactic(r)) { pending = null; continue; }
                     var data = GetMember(it, "Item4");
                     int dc = data == null ? 0 : (int)GetMember(data, "Count");
                     if (dc == 0) continue;
@@ -275,12 +283,7 @@ namespace FMAsistan
                         if (!uint.TryParse(cd.property.ToString(), out var prop) || !ulong.TryParse(cd.key.ToString(), out var kv2)) continue;
                         if (prop == OiMarking || prop == OiPress || prop == OiTackle || prop == OiFoot) keys[prop] = kv2;
                     }
-                    if (keys.Count == 4) {
-                        bool isNew;
-                        lock (Lock) { isNew = !OiKeys.ContainsKey(person); OiKeys[person] = keys; OppTactic = r; }
-                        if (isNew) Write($"RAKIP oyuncu {person} kanallari yakalandi");
-                    }
-                    person = 0;
+                    if (keys.Count == 4) { pending = keys; pendingRef = r; } else pending = null;
                 }
             } catch (Exception e) { Write("HATA rakip " + e.GetType().Name + " " + e.Message); }
         }
