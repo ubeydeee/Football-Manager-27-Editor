@@ -127,11 +127,29 @@ public sealed partial class MainWindow
         return result.OrderByDescending(x => x.Player.CurrentAbility).ToList();
     }
 
-    /// <summary>An eleven for the formation: slot by slot, the fittest player who is not injured.</summary>
-    static List<SquadPlayer?> AutoEleven(List<SquadPlayer> squad, Formation formation)
+    /// <summary>An eleven for the formation: slot by slot, the fittest player who is not injured. With <paramref name="prefer"/>
+    /// (the game's own predicted eleven), those players fill the slots first, as the game listed them, injured or not.</summary>
+    static List<SquadPlayer?> AutoEleven(List<SquadPlayer> squad, Formation formation, IReadOnlySet<int>? prefer = null)
     {
         var used = new HashSet<int>();
         var eleven = new List<SquadPlayer?>();
+        if (prefer is not null)
+        {
+            var pool = squad.Where(x => prefer.Contains(x.Player.Id!.Value)).ToList();
+            var picks = new SquadPlayer?[formation.Slots.Length];
+            // Keepers first, then the slots in order, each to the preferred player who fits it best.
+            foreach (int i in Enumerable.Range(0, picks.Length).OrderBy(i => formation.Slots[i] == GK ? 0 : 1))
+            {
+                var slot = formation.Slots[i];
+                var pick = pool.Where(x => !used.Contains(x.Player.Id!.Value) && (slot == GK) == (BestPosition(x.Player) == GK))
+                    .OrderByDescending(x => SlotScore(x.Player, slot)).FirstOrDefault();
+                if (pick is not null) { used.Add(pick.Player.Id!.Value); picks[i] = pick; }
+            }
+            for (int i = 0; i < picks.Length; i++)
+                picks[i] ??= squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (formation.Slots[i] == GK) == (BestPosition(x.Player) == GK))
+                    .OrderByDescending(x => SlotScore(x.Player, formation.Slots[i])).FirstOrDefault() is { } fill && used.Add(fill.Player.Id!.Value) ? fill : null;
+            return [.. picks];
+        }
         foreach (var slot in formation.Slots)
         {
             var options = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (slot == GK) == (BestPosition(x.Player) == GK)).ToList();
@@ -982,7 +1000,9 @@ public sealed partial class MainWindow
             string? saveKey = null, bool freshPlayers = false)
         {
             var squad = ReadClubPlayers(club.Address);
-            var auto = AutoEleven(squad, formation);
+            var auto = saveKey is null && club.Address != MyClubAddress() && GameOppositionEleven(squad) is { } onScreen
+                ? AutoEleven(squad, formation, onScreen)
+                : AutoEleven(squad, formation);
             boxes.Clear(); slots.Clear(); roleBoxes.Clear();
 
             // My saved eleven for this formation: positions and roles always, players unless asked for a fresh suggestion.
@@ -1483,6 +1503,21 @@ public sealed partial class MainWindow
 
     /// <summary>Clears the opposition instructions in the game and writes the advised ones through the plugin. The game's
     /// Opposition screen must be open, because the plugin learns the players' rows from it.</summary>
+    /// <summary>The editor IDs of the opponent's players on the game's Opposition screen (its predicted eleven), when the
+    /// plugin has seen that screen for this squad; null otherwise.</summary>
+    IReadOnlySet<int>? GameOppositionEleven(List<SquadPlayer> squad)
+    {
+        try
+        {
+            if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge) return null;
+            var seen = bridge.ReadOppositionPlayers();
+            if (seen.Count == 0) return null;
+            var ids = squad.Where(sp => sp.Player.Id is int && GamePersonId(sp.Player) is long g && seen.Contains(g)).Select(sp => sp.Player.Id!.Value).ToHashSet();
+            return ids.Count >= 8 ? ids : null;
+        }
+        catch { return null; }
+    }
+
     long? GamePersonId(PlayerRecord p)
     {
         try
