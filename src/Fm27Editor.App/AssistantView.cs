@@ -159,19 +159,40 @@ public sealed partial class MainWindow
         return eleven;
     }
 
-    /// <summary>Role bits of the game's Team Structure screen, read from our own tactic on 30-11-2026 (Game Pass 27.1.1) and
-    /// matched to the role short names the screen showed. Bits not listed here are not known yet; their slot stays on
-    /// "Rol: otomatik".</summary>
+    /// <summary>Role bits of the game's Team Structure screen (one bit per role, a separate numbering in each phase), as
+    /// the game's own role drop-downs listed them on 30-11-2026 (Game Pass 27.1.1), matched to the editor's roles by the
+    /// name the game shows. Roles the opened menus did not list (wide and overlapping centre backs, attacking wing back,
+    /// box-to-box roles, free role, second striker) are not known yet.</summary>
     static readonly Dictionary<ulong, string> InPossessionRoleBits = new()
     {
-        [1] = "Goalkeeper", [8] = "WingBack", [16777216] = "BallPlayingCentreBack", [16] = "DefensiveMidfielder",
-        [512] = "MidfieldPlaymaker", [32] = "CentralMidfielder", [134217728] = "InsideForward", [524288] = "Poacher",
+        [1UL << 0] = "Goalkeeper", [1UL << 1] = "CentreBack", [1UL << 2] = "FullBack", [1UL << 3] = "WingBack",
+        [1UL << 4] = "DefensiveMidfielder", [1UL << 5] = "CentralMidfielder", [1UL << 7] = "Winger", [1UL << 9] = "AttackingMidfielder",
+        [1UL << 10] = "DeepLyingForward", [1UL << 11] = "CentreForward", [1UL << 12] = "BallPlayingGoalkeeper", [1UL << 14] = "AdvancedCentreBack",
+        [1UL << 15] = "DeepLyingPlaymaker", [1UL << 17] = "AdvancedPlaymaker", [1UL << 18] = "TargetForward", [1UL << 19] = "Poacher",
+        [1UL << 24] = "BallPlayingCentreBack", [1UL << 27] = "InsideForward", [1UL << 29] = "NoNonsenseCentreBack", [1UL << 31] = "ChannelForward",
+        [1UL << 35] = "HalfBack", [1UL << 40] = "FalseNine", [1UL << 43] = "PlaymakingWinger", [1UL << 44] = "InsideWingBack",
+        [1UL << 45] = "WideForward", [1UL << 48] = "WideCentralMidfielder", [1UL << 49] = "InsideWinger", [1UL << 52] = "InsideFullBack",
+        [1UL << 53] = "NoNonsenseGoalkeeper", [1UL << 55] = "PlaymakingWingBack", [1UL << 56] = "ChannelMidfielder", [1UL << 57] = "MidfieldPlaymaker",
+    };
+
+    /// <summary>The same for the out-of-possession roles.</summary>
+    static readonly Dictionary<ulong, string> OutOfPossessionRoleBits = new()
+    {
+        [1UL << 0] = "Goalkeeper", [1UL << 1] = "SweeperKeeper", [1UL << 2] = "LineHoldingKeeper", [1UL << 3] = "CentreBack",
+        [1UL << 4] = "StoppingCentreBack", [1UL << 5] = "CoveringCentreBack", [1UL << 9] = "FullBack", [1UL << 10] = "PressingFullBack",
+        [1UL << 11] = "HoldingFullBack", [1UL << 15] = "DefensiveMidfielder", [1UL << 16] = "DroppingDefensiveMidfielder",
+        [1UL << 18] = "ScreeningDefensiveMidfielder", [1UL << 20] = "CentralMidfielder", [1UL << 27] = "PressingCentralMidfielder",
+        [1UL << 28] = "ScreeningCentralMidfielder", [1UL << 29] = "WideCoveringCentralMidfielder", [1UL << 30] = "AttackingMidfielder",
+        [1UL << 31] = "TrackingAttackingMidfielder", [1UL << 32] = "CentralOutletAttackingMidfielder", [1UL << 33] = "SplittingOutletAttackingMidfielder",
+        [1UL << 38] = "Winger", [1UL << 39] = "TrackingWinger", [1UL << 40] = "InsideOutletWinger", [1UL << 41] = "WideOutletWinger",
+        [1UL << 42] = "CentreForward", [1UL << 43] = "TrackingCentreForward", [1UL << 44] = "CentralOutletCentreForward",
     };
 
     /// <summary>The editor's role ID for in-possession role bits: by the name the game's own drop-down gave those bits
     /// (collected by the plugin), else from the bits read from the user's tactic.</summary>
     static string? RoleFromBits(Fm27Editor.Core.Training.TrainingBridge bridge, ulong bits)
     {
+        if (InPossessionRoleBits.TryGetValue(bits, out var known)) return known;
         // The same bits name a different role in each phase, so only names of in-possession roles count.
         var ipIds = Catalog() is { } cat ? cat.Roles.Where(r => r.Phase == PossessionPhase.InPossession).Select(r => r.Id).ToHashSet() : null;
         foreach (var named in bridge.ReadRoleNames().Where(x => x.Bits == bits && x.Phase != "TR"))
