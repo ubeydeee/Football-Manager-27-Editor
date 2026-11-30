@@ -1351,6 +1351,8 @@ public sealed partial class MainWindow
                 foreach (var t in list) { inner.Children.Add(DevText("• " + t, 13, UiKit.TextSecondary)); reportText.AppendLine("  - " + t); }
                 tipPanel.Children.Add(inner);
             }
+            if (tips.Count > 0)
+                tipPanel.Children.Add(FocusButton("Rakip talimatlarını oyuna uygula", () => ApplyOpposition(tips)));
             report.Children.Add(DevCard("Rakip oyuncu talimatları (Taktikler → Rakip ekranında uygula; yazılmayanlar varsayılan kalsın)", tips.Count == 0 ? DevText("Özel talimat gerektiren oyuncu yok.", 13) : tipPanel));
             AddCard("Karşılaştırma (biz – rakip)", CompareSquads(my, their), UiKit.TextSecondary, "-");
             if (myWeak.Count > 0) AddCard("Kendi takımının zaafları (rakip bunları kullanabilir)", myWeak, UiKit.TextMuted, "-");
@@ -1456,6 +1458,51 @@ public sealed partial class MainWindow
 
     /// <summary>Sets the team instructions in the game through the training plugin: every card is moved to its leftmost
     /// option and then stepped to the wanted one. The mentality is not a card and is left to the user.</summary>
+    /// <summary>The plugin command for one opposition instruction tip ("Sıkı Markaj: Her Zaman · …"), or null for a note.
+    /// The option numbers are the order of the game's drop-downs, read from the game.</summary>
+    static string? OppositionCommand(long person, string tip)
+    {
+        var head = tip.Split('·')[0].Trim().TrimEnd('.');
+        int colon = head.IndexOf(':');
+        if (colon < 0) return null;
+        string name = head[..colon].Trim(), value = head[(colon + 1)..].Trim();
+        int paren = value.IndexOf('(');
+        if (paren >= 0) value = value[..paren].Trim();
+        var tr = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+        string v = value.ToLower(tr);
+        (string Field, int Option)? pick = name switch
+        {
+            "Sıkı Markaj" => v.StartsWith("her") ? ("markaj", 2) : v.StartsWith("hiç") ? ("markaj", 1) : null,
+            "Pres Şiddeti" => v.StartsWith("her") ? ("pres", 2) : v.StartsWith("hiç") ? ("pres", 1) : null,
+            "Topa Hamle" => v.StartsWith("sert") ? ("hamle", 3) : v.StartsWith("hafif") ? ("hamle", 2) : v.StartsWith("normal") ? ("hamle", 1) : null,
+            "Ayağı Kullanmaya Zorla" => v.StartsWith("zayıf") ? ("ayak", 3) : v.StartsWith("sol") ? ("ayak", 1) : v.StartsWith("sağ") ? ("ayak", 2) : null,
+            _ => null,
+        };
+        return pick is { } x ? $"rakip {person} {x.Field} {x.Option}" : null;
+    }
+
+    /// <summary>Clears the opposition instructions in the game and writes the advised ones through the plugin. The game's
+    /// Opposition screen must be open, because the plugin learns the players' rows from it.</summary>
+    void ApplyOpposition(List<(PlayerRecord Player, PlayerPosition Position, List<string> Tips)> tips)
+    {
+        if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge)
+        {
+            FocusSay("Antrenman eklentisi kurulu değil: Antrenman Merkezi → Eklentiyi kur.");
+            return;
+        }
+        var lines = new List<string> { "rakiptemizle" };
+        int players = 0;
+        foreach (var (p, _, list) in tips)
+        {
+            if (p.Id is not int id) continue;
+            var cmds = list.Select(t => OppositionCommand(id, t)).OfType<string>().ToList();
+            if (cmds.Count > 0) { lines.AddRange(cmds); players++; }
+        }
+        if (lines.Count == 1) { FocusSay("Uygulanacak rakip talimatı yok."); return; }
+        bridge.Send([.. lines]);
+        FocusSay($"Rakip talimatları: önce temizlendi, sonra {players} oyuncuya {lines.Count - 1} talimat gönderildi (oyunda Taktikler → Rakip ekranı açık olmalı). Oyunun tahmini 11'inde olmayan oyuncular atlanır.");
+    }
+
     /// <summary>The Tactics menu preset for the style and formation: the same style first, the same shape out of possession
     /// first. Null when the menu has no preset with that formation in possession.</summary>
     static (string Style, int StyleCode, string Name, string Key)? PickPreset(string style, string formation)

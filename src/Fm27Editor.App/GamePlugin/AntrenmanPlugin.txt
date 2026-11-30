@@ -80,7 +80,7 @@ namespace FMAsistan
                 string tType = "-", tId = "-", dType = "-", dVal = "-";
                 if (__1 != null) {
                     try { tType = __1.GetIl2CppType().FullName; } catch {}
-                    try { lock (Lock) LastTargets[tType] = __1; } catch {}
+                    try { if (!IsOpponentTactic(__1)) lock (Lock) LastTargets[tType] = __1; } catch {}
                     try { RememberIdentity(tType, __1.GetPersistentIdentity()); } catch {}
                     try { tId = __1.GetPersistentIdentity(); } catch {}
                 }
@@ -147,6 +147,12 @@ namespace FMAsistan
             if (o == null) { try { return tv.AsString(); } catch { return "?"; } }
             var rec = o.TryCast<SI.Core.Record>();
             if (rec != null || o.TryCast<InteropReference>() != null) return DumpObj(o, depth);
+            var list = o.TryCast<Il2CppSystem.Collections.Generic.List<TypedValue>>();
+            if (list != null) {
+                var sb = new System.Text.StringBuilder("[");
+                for (int i = 0; i < list.Count && i < 80; i++) { if (i > 0) sb.Append(" | "); sb.Append(Dump(list[i], depth + 1)); }
+                return sb.Append(']').ToString();
+            }
             try { return tv.AsString(); } catch { return DumpObj(o, depth); }
         }
 
@@ -215,11 +221,101 @@ namespace FMAsistan
                     if (r == null) continue;
                     string tn; try { tn = r.GetIl2CppType().FullName; } catch { continue; }
                     if (!Interesting.Contains(tn)) continue;
+                    if (IsOpponentTactic(r)) continue;
                     bool isNew;
                     lock (Lock) { isNew = !LastTargets.ContainsKey(tn); LastTargets[tn] = r; }
                     if (isNew) { Write("Oyundan referans yakalandi: " + tn + " = " + r.GetPersistentIdentity()); try { RememberIdentity(tn, r.GetPersistentIdentity()); } catch {} }
                 }
             } catch {}
+        }
+
+        // ---- Rakip talimatlari ----
+        // The opposition instructions screen opens, for every opponent player, a row of the player (PersonReference) and right
+        // after it a row of channels on the opponent's tactic (TeamTacticReference with side 1651271022:0), one channel per
+        // instruction. Writing an option to that channel is what the screen's drop-downs do.
+        internal const uint OiMarking = 1716476238, OiPress = 1865705799, OiTackle = 1512074089, OiFoot = 1161061664;
+        internal static readonly Dictionary<long, Dictionary<uint, ulong>> OiKeys = new();
+        internal static InteropReference OppTactic;
+
+        static bool IsOpponentTactic(InteropReference r)
+        {
+            try { return r.GetIl2CppType().Name == "TeamTacticReference" && ("," + r.GetPersistentIdentity() + ",").Contains(",1651271022:0,"); }
+            catch { return false; }
+        }
+
+        static void CaptureOpposition(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count == 0) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                long person = 0;
+                for (int i = 0; i < count; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
+                    if (r == null) continue;
+                    string tn; try { tn = r.GetIl2CppType().Name; } catch { continue; }
+                    if (tn == "PersonReference") {
+                        person = 0;
+                        foreach (var part in r.GetPersistentIdentity().Split(',')) {
+                            var kv = part.Split(':');
+                            if (kv.Length == 2 && kv[0] == "1685218662") long.TryParse(kv[1], out person);
+                        }
+                        continue;
+                    }
+                    if (person == 0 || tn != "TeamTacticReference" || !IsOpponentTactic(r)) { person = 0; continue; }
+                    var data = GetMember(it, "Item4");
+                    int dc = data == null ? 0 : (int)GetMember(data, "Count");
+                    if (dc == 0) continue;
+                    var gd = data.GetType().GetMethod("get_Item");
+                    var keys = new Dictionary<uint, ulong>();
+                    for (int j = 0; j < dc; j++) {
+                        var cd = (ChannelData)gd.Invoke(data, new object[] { j });
+                        if (!uint.TryParse(cd.property.ToString(), out var prop) || !ulong.TryParse(cd.key.ToString(), out var kv2)) continue;
+                        if (prop == OiMarking || prop == OiPress || prop == OiTackle || prop == OiFoot) keys[prop] = kv2;
+                    }
+                    if (keys.Count == 4) {
+                        bool isNew;
+                        lock (Lock) { isNew = !OiKeys.ContainsKey(person); OiKeys[person] = keys; OppTactic = r; }
+                        if (isNew) Write($"RAKIP oyuncu {person} kanallari yakalandi");
+                    }
+                    person = 0;
+                }
+            } catch (Exception e) { Write("HATA rakip " + e.GetType().Name + " " + e.Message); }
+        }
+
+        static readonly string[][] OiLabels = {
+            new[] { "-", "Hiçbir zaman", "Her zaman" },          // Sıkı Markaj
+            new[] { "-", "Hiçbir Zaman", "Her Zaman" },          // Pres Şiddeti
+            new[] { "-", "Normal", "Hafif", "Sert" },            // Topa Hamle
+            new[] { "-", "Sol Ayak", "Sağ Ayak", "Zayıf Ayak" }, // Ayağı Kullanmaya Zorla
+        };
+
+        static void SetOpposition(GameInteropSubsystem gp, long person, string field, int option)
+        {
+            int f = field switch { "markaj" => 0, "pres" => 1, "hamle" => 2, "ayak" => 3, _ => throw new Exception("alan: markaj|pres|hamle|ayak") };
+            uint prop = new[] { OiMarking, OiPress, OiTackle, OiFoot }[f];
+            if (option < 0 || option >= OiLabels[f].Length) throw new Exception("secenek disi " + option);
+            ulong key;
+            lock (Lock) {
+                if (!OiKeys.TryGetValue(person, out var keys)) throw new Exception("rakip oyuncu " + person + " gorulmedi (Rakip ekranini ac)");
+                key = keys[prop];
+            }
+            var m = typeof(GameInteropSubsystem).GetMethods().First(x => x.Name == "UpdateChannelData" && x.GetParameters().Length == 2);
+            var keyType = m.GetParameters()[0].ParameterType;
+            object k;
+            try { k = Activator.CreateInstance(keyType, new object[] { key }); }
+            catch {
+                k = Activator.CreateInstance(keyType);
+                var f2 = keyType.GetField("m_key", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                f2.SetValue(k, Convert.ChangeType(key, f2.FieldType));
+            }
+            if (k.ToString() != key.ToString()) Write($"RAKIP uyari anahtar {k} != {key}");
+            var dr = new SI.Bindable.DynamicReference();
+            dr[1886680684u] = TypedValue.Create(option);
+            dr[1903577654u] = TypedValue.Create(OiLabels[f][option]);
+            m.Invoke(gp, new object[] { k, TypedValue.Create<SI.Bindable.DynamicReference>(dr) });
         }
 
         // ---- Fikstur ----
@@ -417,6 +513,7 @@ namespace FMAsistan
         {
             if (SessionId == 0) ScanSession(__args);
             CaptureRefs(__args);
+            CaptureOpposition(__args);
             CaptureFixtures(__args);
             if (Now > FullLogUntil && !(TrainingEdit && LogEvents)) return;
             try {
@@ -437,7 +534,7 @@ namespace FMAsistan
                 int count = (int)GetMember(list, "Count");
                 if (count == 0) return;
                 var getItem = list.GetType().GetMethod("get_Item");
-                for (int i = 0; i < count && i < 50; i++) {
+                for (int i = 0; i < count && i < 600; i++) {
                     var it = getItem.Invoke(list, new object[] { i });
                     var i1 = GetMember(it, "Item1");
                     var i2 = GetMember(it, "Item2") as TypedValue;
@@ -447,7 +544,7 @@ namespace FMAsistan
                         var i4 = GetMember(it, "Item4");
                         int dc = i4 == null ? 0 : (int)GetMember(i4, "Count");
                         var gd = dc > 0 ? i4.GetType().GetMethod("get_Item") : null;
-                        for (int j = 0; j < dc && j < 40; j++) {
+                        for (int j = 0; j < dc && j < 200; j++) {
                             var cd = (ChannelData)gd.Invoke(i4, new object[] { j });
                             data += $" [{cd.property}:{cd.key.ToString()}]";
                         }
@@ -455,7 +552,7 @@ namespace FMAsistan
                     string line = $"KANAL\tch={i1}\thedef={(i3 != null ? DumpObj(i3, 3) : "null")}\tdeger={Dump(i2, 0)}\tveri={data}";
                     if (line == lastGeneric) continue;
                     lastGeneric = line;
-                    if (line.Length > 3000) line = line.Substring(0, 3000);
+                    if (line.Length > 20000) line = line.Substring(0, 20000);
                     Write(line);
                 }
             } catch (Exception e) { Write("HATA perform " + e.GetType().Name + " " + e.Message); }
@@ -544,6 +641,17 @@ namespace FMAsistan
                 File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "plan.txt"), ex);
                 Write("PLAN " + lines.Count + " seans, " + Fixtures.Count + " mac biliniyor");
                 if (a[0] == "otoplan") foreach (var l in lines) Pending.Enqueue(l);
+                return;
+            } else if (a[0] == "rakip") {
+                // rakip <person id> <markaj|pres|hamle|ayak> <option>
+                long person = long.Parse(a[1]); string field = a[2]; int opt = int.Parse(a[3]);
+                Later(150, () => { SetOpposition(gp, person, field, opt); Write($"RAKIP\t{person}\t{field}\t{opt}"); });
+                return;
+            } else if (a[0] == "rakiptemizle") {
+                InteropReference opp; lock (Lock) opp = OppTactic;
+                if (opp == null) throw new Exception("rakip taktigi gorulmedi (Rakip ekranini ac)");
+                Later(50, () => gp.SendEvent(EventId("EventFmxOppositionInstructionsClear"), opp, TypedValue.Create(0)));
+                Later(600, () => Write("RAKIP temizlendi"));
                 return;
             } else if (a[0] == "sablon") {
                 // sablon <style code> <base64 name> <base64 key>: the Tactics menu > Preferences preset (formation, roles, instructions)
