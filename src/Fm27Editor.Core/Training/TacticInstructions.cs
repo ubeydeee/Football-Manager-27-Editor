@@ -139,13 +139,20 @@ public static class TacticInstructions
         {
             var owners = open.Where(c => IsOption(c, label)).ToList();
             if (owners.Count != 1) continue;
-            var option = All.First(x => x.Name == owners[0]).Options.First(o => Norm(o) == Norm(label));
+            var option = OptionOf(owners[0], label)!;
             if (!candidates.TryGetValue(owners[0], out var set)) candidates[owners[0]] = set = [];
             set.Add(option);
         }
         foreach (var (card, set) in candidates)
             if (set.Count == 1) result[card] = set.First();
         return result;
+    }
+
+    /// <summary>The card's option spelled as the game shows it, for a value equal to it after case folding; null otherwise.</summary>
+    public static string? OptionOf(string name, string value)
+    {
+        var card = All.FirstOrDefault(x => x.Name == name);
+        return card.Options?.FirstOrDefault(o => Norm(o) == Norm(value));
     }
 
     /// <summary>Whether the value is one of the card's options (exactly, after case folding).</summary>

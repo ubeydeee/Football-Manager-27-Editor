@@ -149,4 +149,29 @@ public class TrainingBridgeTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void A_partial_out_of_possession_refresh_changes_only_cards_it_names_unambiguously()
+    {
+        var bridge = NewBridge(out string dir);
+        try
+        {
+            Directory.CreateDirectory(bridge.DataDirectory);
+            // The full overview as the game sent it on 30-11-2026 22:55, then a refresh of one row. On 23:34 the game sent such
+            // a one-label block ("Orta Bölgede Pres") and the plugin let it replace the full one, so eight cards went unread.
+            File.WriteAllLines(Path.Combine(bridge.DataDirectory, "taktik.txt"),
+            [
+                "# 2026-11-30 23:40:00",
+                "#OOP\tDengeli|Dengeli|Evet|Orta Bölgede Pres|Geride|Dengeli|Çok Şiddetli|Standart|Standart",
+                "#OOPPART\tÖnde Pres|Standart",
+            ]);
+            var (_, v) = bridge.ReadTactic();
+            Assert.Equal("Önde Pres", v["Baskı Hattı"]);          // only Baskı Hattı has that option
+            Assert.Equal("Geride", v["Savunma Hattı"]);           // from the full overview
+            Assert.Equal("Evet", v["Kaleci Top Dağıtımı - Kısa"]);
+            Assert.Equal("Standart", v["Savunma Geçişi"]);        // "Standart" fits several cards, so the refresh does not move it
+            Assert.Equal(9, v.Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

@@ -276,8 +276,13 @@ namespace FMAsistan
                                 }
                         } else if (!oopDone && v.Contains("out-of-possession-overview-line-of-engagement") && labels.Count > 0) {
                             // The order of this block is not fixed, so the raw labels go to the editor, which lines them up
-                            // with the cards by their options.
-                            lock (Lock) TacticValues["#OOP"] = string.Join("|", labels.Skip(Math.Max(0, labels.Count - 9)));
+                            // with the cards by their options. Only a full overview (nine cards) replaces the block; a
+                            // refresh of a few rows is kept apart so it cannot wipe the cards it does not carry.
+                            var block = labels.Skip(Math.Max(0, labels.Count - 9)).ToList();
+                            lock (Lock) {
+                                if (block.Count >= 8) { TacticValues["#OOP"] = string.Join("|", block); TacticValues.Remove("#OOPPART"); }
+                                else TacticValues["#OOPPART"] = string.Join("|", block);
+                            }
                             oopDone = true; changed = true;
                         }
                         continue;

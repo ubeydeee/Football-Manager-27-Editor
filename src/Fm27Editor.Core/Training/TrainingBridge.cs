@@ -181,7 +181,7 @@ public sealed class TrainingBridge
         var values = new Dictionary<string, string>();
         var cardLines = new Dictionary<string, string>();
         DateTime? at = null;
-        string? ipSeq = null, oop = null;
+        string? ipSeq = null, oop = null, oopPart = null;
         try
         {
             foreach (var l in File.ReadAllLines(path))
@@ -190,6 +190,7 @@ public sealed class TrainingBridge
                 // The block lines start with '#' too, so they are taken before the time stamp line.
                 if (p.Length == 2 && p[0] == "#OOP") { oop = p[1]; continue; }
                 if (p.Length == 2 && p[0] == "#IPSEQ") { ipSeq = p[1]; continue; }
+                if (p.Length == 2 && p[0] == "#OOPPART") { oopPart = p[1]; continue; }
                 if (l.StartsWith('#')) { if (DateTime.TryParse(l[1..].Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t)) at = t; continue; }
                 if (p.Length != 2 || p[0].Length == 0) continue;
                 if (TacticInstructions.IsOption(p[0], p[1])) cardLines[p[0]] = p[1];
@@ -201,6 +202,13 @@ public sealed class TrainingBridge
         foreach (var kv in cardLines)
             if (ipSeq is null || !TacticInstructions.All.Any(c => c.Name == kv.Key && c.Phase == "Topa Sahipken")) values[kv.Key] = kv.Value;
         if (oop is not null) foreach (var kv in TacticInstructions.AlignOutOfPossession(oop.Split('|'))) values[kv.Key] = kv.Value;
+        // A later refresh of a few out-of-possession rows: a label only one card has can only be that card's newer value.
+        if (oopPart is not null)
+            foreach (var label in oopPart.Split('|'))
+            {
+                var owners = TacticInstructions.All.Where(c => c.Phase == "Top Rakipteyken" && TacticInstructions.IsOption(c.Name, label)).ToList();
+                if (owners.Count == 1) values[owners[0].Name] = TacticInstructions.OptionOf(owners[0].Name, label)!;
+            }
         if (ipSeq is not null) foreach (var kv in TacticInstructions.AlignInPossession(ipSeq.Split('|'))) values[kv.Key] = kv.Value;
         return (at, values);
     }

@@ -1391,7 +1391,8 @@ public sealed partial class MainWindow
                 main.Children.Add(DevText($"Takım Talimatları · {section} (yazılmayanlar Standart/Dengeli)", 14, DevPurple, true));
                 reportText.AppendLine($"{section}:");
                 foreach (var v in changed) reportText.AppendLine($"- {v.Name}: {v.Value}");
-                main.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Değer" } }.Concat(changed.Select(v => new[] { v.Name, v.Value })), "260,*"));
+                if (changed.Count == 0) main.Children.Add(DevText("Hepsi oyunun varsayılan değerinde.", 12.5, UiKit.TextMuted));
+                else main.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Değer" } }.Concat(changed.Select(v => new[] { v.Name, v.Value })), "260,*"));
             }
             main.Children.Add(FocusButton("Ana taktiğin talimatlarını oyuna uygula", () => ApplyInstructions(mainValues, "Ana taktik")));
             if (PickPreset(system, mainPlan.Formation.Name) is { } mainPreset)
@@ -1690,8 +1691,10 @@ public sealed partial class MainWindow
         if (unread.Count > 0)
         {
             var guessed = AnchorCards.Where(c => unread.Contains(c) && (c != "Hücum Geçişi" || !planRead)).ToList();
+            bool oopMissing = Fm27Editor.Core.Training.TacticInstructions.All.Any(c => c.Phase == "Top Rakipteyken" && unread.Contains(c.Name));
             Say("Okunamayanlar (bunlara öneri yok): " + string.Join(", ", unread)
-                + (guessed.Count > 0 ? $". {string.Join(" ve ", guessed)} okunamadığı için temelde orta değer alındı; Takım Talimatları ekranını açıp tekrar Analiz et." : "."), DevAmber, 12.5);
+                + (guessed.Count > 0 ? $". {string.Join(" ve ", guessed)} okunamadığı için temelde orta değer alındı." : ".")
+                + (oopMissing ? " Oyunda Takım Talimatları → Top Rakipteyken sekmesini bir kez açıp tekrar Analiz et." : ""), DevAmber, 12.5);
         }
         if (fits.Count > 0) Say("Bu rakibe zaten uygun: " + string.Join(" · ", fits), DevGreen);
         // The mentality is not a card the plugin can set, so it is only a hint.
