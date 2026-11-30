@@ -1267,12 +1267,14 @@ public sealed partial class MainWindow
             var matchValues = TeamInstructions(my, their);
             ApplyRoles(matchValues, my, myRoles, their, theirRoles);
             var deltas = new List<string[]>();
+            var deltaValues = new Dictionary<string, Instruction>();
             foreach (var ins in matchValues)
             {
                 string baseValue = mainValues.FirstOrDefault(v => v.Name == ins.Name)?.Value ?? NeutralOf(ins.Name);
                 bool neutralAdvice = ins.Value == NeutralOf(ins.Name) && ins.Name != "Zihniyet";
                 if (ins.Value == baseValue || neutralAdvice) continue;
                 deltas.Add([ins.Name, baseValue, ins.Value, ins.Reason]);
+                deltaValues[ins.Name] = ins;
                 reportText.AppendLine($"- {ins.Name}: {baseValue} → {ins.Value} ({ins.Reason})");
             }
             if (deltas.Count == 0)
@@ -1283,7 +1285,10 @@ public sealed partial class MainWindow
                 matchCard.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Ana taktik", "Bu maç", "Sebep" } }.Concat(deltas), "230,190,220,*"));
             }
             if (deltas.Count > 0)
-                matchCard.Children.Add(FocusButton("Bu maçın talimatlarını oyuna uygula", () => ApplyInstructions(matchValues, $"{opponent.Name} maçı")));
+                matchCard.Children.Add(FocusButton("Bu maçın talimatlarını oyuna uygula", () => ApplyInstructions(
+                    mainValues.Select(v => deltaValues.GetValueOrDefault(v.Name, v))
+                        .Concat(deltaValues.Values.Where(d => mainValues.All(v => v.Name != d.Name))).ToList(),
+                    $"{opponent.Name} maçı")));
             report.Children.Add(DevCard($"Bu maça özel ({opponent.Name})", matchCard));
 
             // ---------- Kadro derinliği ----------

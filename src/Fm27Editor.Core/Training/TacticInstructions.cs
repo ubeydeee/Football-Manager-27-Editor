@@ -54,6 +54,17 @@ public static class TacticInstructions
         string v = Norm(value);
         int at = Array.FindIndex(card.Options, o => Norm(o) == v);
         if (at < 0) at = Array.FindIndex(card.Options, o => Norm(o).StartsWith(v, StringComparison.Ordinal) || v.StartsWith(Norm(o), StringComparison.Ordinal));
+        // Wording differs between the assistant and the game ("Topu Hızlıca Elden Çıkar" / "Topu Hızlıca Çıkar"):
+        // accept the option whose words all appear in the value, or the other way round.
+        if (at < 0)
+        {
+            var vw = v.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            at = Array.FindIndex(card.Options, o =>
+            {
+                var ow = Norm(o).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return ow.All(vw.Contains) || vw.All(ow.Contains);
+            });
+        }
         return at < 0 ? null : (card.Id, at, card.Options.Length);
     }
 }

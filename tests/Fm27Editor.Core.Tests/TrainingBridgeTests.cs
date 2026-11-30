@@ -49,4 +49,11 @@ public class TrainingBridgeTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void Instruction_value_matches_game_wording()
+    {
+        Assert.Equal((17, 2, 3), TacticInstructions.Find("Kalecinin Topu Oyuna Sokması (Hız)", "Topu Hızlıca Elden Çıkar"));
+        Assert.Equal((19, 2, 3), TacticInstructions.Find("Dripling", "Teşvik et"));
+    }
 }
