@@ -1379,6 +1379,9 @@ public sealed partial class MainWindow
                     $"{opponent.Name} maçı")));
             report.Children.Add(DevCard($"Bu maça özel ({opponent.Name})", matchCard));
 
+            // ---------- Senin taktiğin (oyundaki) ----------
+            report.Children.Add(DevCard($"Senin taktiğin (oyundaki) · {opponent.Name} maçına göre", OwnTacticCard(matchValues, reportText)));
+
             // ---------- Kadro derinliği ----------
             var depth = new List<string>();
             double BenchCa(Squad sq) => sq.All.Where(x => x.Injury is null && sq.Eleven.All(e => e.Player.Id != x.Player.Id))
@@ -1526,6 +1529,78 @@ public sealed partial class MainWindow
 
     /// <summary>Sets the team instructions in the game through the training plugin: every card is moved to its leftmost
     /// option and then stepped to the wanted one. The mentality is not a card and is left to the user.</summary>
+    /// <summary>Whether two values of a card are the same option (the assistant and the game word some differently).</summary>
+    static bool SameOption(string name, string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        var x = Fm27Editor.Core.Training.TacticInstructions.Find(name, a);
+        var y = Fm27Editor.Core.Training.TacticInstructions.Find(name, b);
+        return x is { } p && y is { } q && p.Index == q.Index;
+    }
+
+    /// <summary>The match advice measured against the tactic the user has in the game (read by the plugin from the Team
+    /// Instructions screen): what already fits, what to change and why, and a button that changes only those cards.</summary>
+    Control OwnTacticCard(List<Instruction> matchValues, StringBuilder reportText)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var bridge = Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game);
+        var (readAt, current) = bridge is { HasPlugin: true } ? bridge.ReadTactic() : (null, new Dictionary<string, string>());
+        reportText.AppendLine().AppendLine("SENİN TAKTİĞİN (OYUNDAKİ)");
+        if (current.Count == 0)
+        {
+            const string none = "Oyundaki taktiğin henüz okunmadı: oyunda Taktikler → Takım Talimatları ekranını bir kez aç (iki sekmeyi de), sonra tekrar Analiz et.";
+            panel.Children.Add(DevText(none, 13, DevAmber));
+            reportText.AppendLine(none);
+            return panel;
+        }
+        var fits = new List<string>();
+        var changes = new List<string[]>();
+        var changeValues = new List<Instruction>();
+        foreach (var ins in matchValues)
+        {
+            if (ins.Name == "Zihniyet" || !current.TryGetValue(ins.Name, out var mine)) continue;
+            bool neutralAdvice = ins.Value == NeutralOf(ins.Name);
+            if (SameOption(ins.Name, mine, ins.Value)) { if (!neutralAdvice) fits.Add($"{ins.Name}: {mine}"); continue; }
+            if (neutralAdvice) continue; // no reason against what the user chose
+            changes.Add([ins.Name, mine, ins.Value, ins.Reason]);
+            changeValues.Add(ins);
+        }
+        string head = $"Okundu: {current.Count} talimat" + (readAt is { } t ? $" ({t:dd.MM HH:mm})" : "") + ". Senin seçtiğin değerler korunur; aşağıda sadece bu rakibe göre gerekçesi olan farklar var.";
+        panel.Children.Add(DevText(head, 12.5, UiKit.TextMuted));
+        reportText.AppendLine(head);
+        if (fits.Count > 0)
+        {
+            string ok = "Bu rakibe zaten uygun: " + string.Join(" · ", fits);
+            panel.Children.Add(DevText(ok, 13, DevGreen));
+            reportText.AppendLine(ok);
+        }
+        if (changes.Count == 0)
+        {
+            panel.Children.Add(DevText("Taktiğin bu maç için değiştirilmesi gereken bir talimat içermiyor.", 13.5, DevGreen, true));
+            reportText.AppendLine("Değişiklik gerekmiyor.");
+            return panel;
+        }
+        panel.Children.Add(DevText($"Bu maç için değiştirmen önerilenler ({changes.Count}):", 14, DevPurple, true));
+        var table = new Grid { ColumnDefinitions = new ColumnDefinitions("230,190,220,*") };
+        int r = 0;
+        foreach (var cells in new[] { new[] { "Talimat", "Senin taktiğin", "Bu maç", "Sebep" } }.Concat(changes))
+        {
+            table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            for (int c = 0; c < cells.Length; c++)
+            {
+                var tb = DevText(cells[c], c == 3 ? 12 : 12.5, r == 0 ? DevPurple : c == 2 ? DevGreen : c == 0 ? UiKit.TextMuted : UiKit.TextSecondary, r == 0 || c == 2);
+                tb.Margin = new Thickness(0, 2, 8, 2);
+                Grid.SetRow(tb, r); Grid.SetColumn(tb, c);
+                table.Children.Add(tb);
+            }
+            r++;
+        }
+        panel.Children.Add(table);
+        foreach (var cRow in changes) reportText.AppendLine($"- {cRow[0]}: {cRow[1]} → {cRow[2]} ({cRow[3]})");
+        panel.Children.Add(FocusButton("Sadece bu farkları oyundaki taktiğime uygula", () => ApplyInstructions(changeValues, "Senin taktiğin")));
+        return panel;
+    }
+
     /// <summary>The plugin command for one opposition instruction tip ("Sıkı Markaj: Her Zaman · …"), or null for a note.
     /// The option numbers are the order of the game's drop-downs, read from the game.</summary>
     static string? OppositionCommand(long person, string tip)

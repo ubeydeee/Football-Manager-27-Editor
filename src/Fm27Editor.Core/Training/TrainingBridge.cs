@@ -153,4 +153,24 @@ public sealed class TrainingBridge
         try { foreach (var l in File.ReadAllLines(path)) if (long.TryParse(l.Trim(), out var v)) set.Add(v); } catch { }
         return set;
     }
+
+    /// <summary>The team instructions of the tactic in the game, as the plugin last read them from the Team Instructions
+    /// screen (card name to the value the card shows), with the time of that reading; empty when never read.</summary>
+    public (DateTime? ReadAt, IReadOnlyDictionary<string, string> Values) ReadTactic()
+    {
+        var path = Path.Combine(DataDirectory, "taktik.txt");
+        var values = new Dictionary<string, string>();
+        DateTime? at = null;
+        try
+        {
+            foreach (var l in File.ReadAllLines(path))
+            {
+                if (l.StartsWith('#')) { if (DateTime.TryParse(l[1..].Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var t)) at = t; continue; }
+                var p = l.Split('\t');
+                if (p.Length == 2 && p[0].Length > 0) values[p[0]] = p[1];
+            }
+        }
+        catch { }
+        return (at, values);
+    }
 }

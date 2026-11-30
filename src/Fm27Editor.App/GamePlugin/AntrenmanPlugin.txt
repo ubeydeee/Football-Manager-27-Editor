@@ -229,6 +229,58 @@ namespace FMAsistan
             } catch {}
         }
 
+        // ---- Bizim taktik ----
+        // When the Team Instructions screen opens, the game sends each in-possession card's value followed by the card's
+        // icon name, which says which card it is. The out-of-possession values come as a block of labels right before the
+        // block of icons, in the order Pres Odağı, Kaleci Top Dağıtımı - Kısa, Baskı Hattı, Savunma Hattı, Savunma Hattı
+        // Hareketliliği, Pres Şiddeti, Savunma Geçişi. The editor checks every value against the card's options.
+        static readonly (string Key, string Name)[] IpIcons = {
+            ("directness", "Pas Anlayışı"), ("tempo", "Tempo"), ("team-width", "Hücum Genişliği"), ("attacking-transition", "Hücum Geçişi"),
+            ("creative-freedom", "Maç İçindeki Serbestlik"), ("time-wasting", "Zaman Geçirme"), ("play-for-set-pieces", "Duran Top Kazanmaya Çalış"),
+            ("patience", "Sabır"), ("shots-from-distance", "Uzaktan Şutlar"), ("cross-location", "Orta Açış Şekli"), ("dribbling", "Dripling"),
+            ("supporting-runs", "Destek Koşuları"), ("progress-through", "Oynanacak Bölge"), ("passing-reception", "Pas Karşılama"),
+            ("build-up-strategy", "Oyun Kurulumu Stratejisi"), ("goal-kicks", "Aut Atışları"), ("gk-distrubition--speed", "Kalecinin Topu Oyuna Sokması (Hız)"),
+            ("gk-distrubition--distrubute-to", "Kalecinin Topu Oyuna Sokması"),
+        };
+        static readonly string[] OopOrder = { "Pres Odağı", "Kaleci Top Dağıtımı - Kısa", "Baskı Hattı", "Savunma Hattı", "Savunma Hattı Hareketliliği", "Pres Şiddeti", "Savunma Geçişi" };
+        static readonly Dictionary<string, string> TacticValues = new();
+
+        static void CaptureTactic(object[] args)
+        {
+            try {
+                var list = args[1]; if (list == null) return;
+                int count = (int)GetMember(list, "Count");
+                if (count < 10) return;
+                var getItem = list.GetType().GetMethod("get_Item");
+                var labels = new List<string>();
+                bool changed = false, oopDone = false;
+                for (int i = 0; i < count; i++) {
+                    var it = getItem.Invoke(list, new object[] { i });
+                    var tv = GetMember(it, "Item2") as TypedValue;
+                    if (tv == null) continue;
+                    string v;
+                    try { if (tv.IsNull) continue; var o = tv.Get(); if (o == null || o.TryCast<Il2CppSystem.String>() == null) continue; v = tv.AsString(); } catch { continue; }
+                    if (string.IsNullOrEmpty(v)) continue;
+                    if (v.StartsWith("tactic_icons-")) {
+                        if (v.Contains("-in-possession-")) {
+                            foreach (var (key, name) in IpIcons)
+                                if (v.Contains(key) && labels.Count > 0) { lock (Lock) TacticValues[name] = labels[labels.Count - 1]; changed = true; break; }
+                        } else if (!oopDone && v.Contains("out-of-possession-overview-line-of-engagement") && labels.Count >= OopOrder.Length) {
+                            for (int k = 0; k < OopOrder.Length; k++) lock (Lock) TacticValues[OopOrder[k]] = labels[labels.Count - OopOrder.Length + k];
+                            oopDone = true; changed = true;
+                        }
+                        continue;
+                    }
+                    if (v.Any(char.IsLetter) && !v.Contains("Reference") && !v.StartsWith("[")) labels.Add(v);
+                }
+                if (changed) {
+                    var lines = new List<string> { "# " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") };
+                    lock (Lock) foreach (var kv in TacticValues) lines.Add(kv.Key + "\t" + kv.Value);
+                    File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "taktik.txt"), lines);
+                }
+            } catch (Exception e) { Write("HATA taktik " + e.GetType().Name + " " + e.Message); }
+        }
+
         // ---- Rakip talimatlari ----
         // The opposition instructions screen opens, for every opponent player, a row of the player (PersonReference) and right
         // after it a row of channels on the opponent's tactic (TeamTacticReference with side 1651271022:0), one channel per
@@ -530,6 +582,7 @@ namespace FMAsistan
             if (SessionId == 0) ScanSession(__args);
             CaptureRefs(__args);
             CaptureOpposition(__args);
+            CaptureTactic(__args);
             CaptureFixtures(__args);
             if (Now > FullLogUntil && !(TrainingEdit && LogEvents)) return;
             try {
