@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using BepInEx;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
@@ -497,6 +498,32 @@ namespace FMAsistan
                 File.WriteAllLines(Path.Combine(Path.GetDirectoryName(LogPath), "plan.txt"), ex);
                 Write("PLAN " + lines.Count + " seans, " + Fixtures.Count + " mac biliniyor");
                 if (a[0] == "otoplan") foreach (var l in lines) Pending.Enqueue(l);
+                return;
+            } else if (a[0] == "talimat") {
+                // talimat <id> <sira> <secenekSayisi>: karti en sola indirip <sira> kez saga alir.
+                InteropReference tt;
+                lock (Lock) LastTargets.TryGetValue("FM.UI.TeamTacticReference", out tt);
+                if (tt == null) throw new Exception("taktik henuz gorulmedi (Taktikler ekranini ac)");
+                int iid = int.Parse(a[1]), idx = int.Parse(a[2]), cnt = int.Parse(a[3]);
+                uint inc = EventId("EventFmxQuickChangeTacticInstructionIncrement"), dec = EventId("EventFmxQuickChangeTacticInstructionDecrement");
+                for (int k = 0; k < cnt; k++) Later(120, () => gp.SendEvent(dec, tt, TypedValue.Create(iid)));
+                for (int k = 0; k < idx; k++) Later(120, () => gp.SendEvent(inc, tt, TypedValue.Create(iid)));
+                Later(50, () => Write($"TALIMAT\t{iid}\t{idx}"));
+                return;
+            } else if (a[0] == "tara") {
+                // tara <id> [<id> ...]: her talimati en alta indirip adim adim en uste cikarir; ekrandaki deger adlari gunluge duser.
+                InteropReference tt;
+                lock (Lock) LastTargets.TryGetValue("FM.UI.TeamTacticReference", out tt);
+                if (tt == null) throw new Exception("taktik henuz gorulmedi (Takim Talimatlari ekranini ac)");
+                uint inc = EventId("EventFmxQuickChangeTacticInstructionIncrement"), dec = EventId("EventFmxQuickChangeTacticInstructionDecrement");
+                FullLogUntil = Now + 600_000;
+                foreach (var idText in a.Skip(1).SelectMany(x => x.Split(' ', StringSplitOptions.RemoveEmptyEntries))) {
+                    int iid = int.Parse(idText);
+                    for (int k = 0; k < 7; k++) Later(250, () => gp.SendEvent(dec, tt, TypedValue.Create(iid)));
+                    Later(900, () => Write($"TARA\t{iid}\t0"));
+                    for (int k = 1; k <= 6; k++) { int step = k; Later(100, () => gp.SendEvent(inc, tt, TypedValue.Create(iid))); Later(900, () => Write($"TARA\t{iid}\t{step}")); }
+                }
+                Later(500, () => { FullLogUntil = Now + 3000; Write("TARA bitti"); });
                 return;
             } else if (a[0] == "dinle") {
                 int sec = a.Length > 1 ? int.Parse(a[1]) : 30;

@@ -2,24 +2,58 @@ namespace Fm27Editor.Core.Training;
 
 /// <summary>
 /// Team instruction numbers the game uses in its quick-change events (the ‹ › arrows on an instruction card). Recorded on Game
-/// Pass 27.1.1, 30-11-2026, by stepping every card once in the order the Team Instructions screen shows them. The option order
-/// on each card, needed to set a value, is not recorded yet.
+/// Pass 27.1.1, 30-11-2026, by stepping every card once in the order the Team Instructions screen shows them; the options are
+/// the labels the game showed on each card while the plugin stepped it from its lowest to its highest value.
 /// </summary>
 public static class TacticInstructions
 {
-    public static readonly IReadOnlyList<(string Phase, string Name, int Id)> All =
+    public static readonly IReadOnlyList<(string Phase, string Name, int Id, string[] Options)> All =
     [
-        ("Topa Sahipken", "Pas Anlayışı", 1), ("Topa Sahipken", "Tempo", 21), ("Topa Sahipken", "Hücum Genişliği", 4),
-        ("Topa Sahipken", "Hücum Geçişi", 3), ("Topa Sahipken", "Maç İçindeki Serbestlik", 5), ("Topa Sahipken", "Zaman Geçirme", 7),
-        ("Topa Sahipken", "Duran Top Kazanmaya Çalış", 6), ("Topa Sahipken", "Sabır", 18), ("Topa Sahipken", "Uzaktan Şutlar", 27),
-        ("Topa Sahipken", "Orta Açış Şekli", 26), ("Topa Sahipken", "Dripling", 19), ("Topa Sahipken", "Destek Koşuları", 28),
-        ("Topa Sahipken", "Oynanacak Bölge", 30), ("Topa Sahipken", "Pas Karşılama", 20), ("Topa Sahipken", "Oyun Kurulumu Stratejisi", 24),
-        ("Topa Sahipken", "Aut Atışları", 29), ("Topa Sahipken", "Kalecinin Topu Oyuna Sokması (Hız)", 17),
-        ("Topa Sahipken", "Kalecinin Topu Oyuna Sokması", 16),
-        ("Top Rakipteyken", "Baskı Hattı", 8), ("Top Rakipteyken", "Savunma Hattı", 9), ("Top Rakipteyken", "Savunma Hattı Hareketliliği", 15),
-        ("Top Rakipteyken", "Pres Şiddeti", 10), ("Top Rakipteyken", "Savunma Geçişi", 11), ("Top Rakipteyken", "Topa Müdahale Ederken", 12),
-        ("Top Rakipteyken", "Kaleci Top Dağıtımı - Kısa", 23), ("Top Rakipteyken", "Pres Odağı", 25), ("Top Rakipteyken", "Rakibe Orta Fırsatı", 22),
+        ("Topa Sahipken", "Pas Anlayışı", 1, ["Aşırı Kısa Pas", "Kısa Pas", "Standart", "Dikine Uzun Paslı", "İleri Şişir"]),
+        ("Topa Sahipken", "Tempo", 21, ["Çok Düşük", "Düşük", "Standart", "Yüksek", "Daha Yüksek"]),
+        ("Topa Sahipken", "Hücum Genişliği", 4, ["Çok Dar Alan", "Dar Alan", "Standart", "Geniş Alan", "Çok Geniş Alan"]),
+        ("Topa Sahipken", "Hücum Geçişi", 3, ["Dağılımı Koru", "Standart", "Kontratak"]),
+        ("Topa Sahipken", "Maç İçindeki Serbestlik", 5, ["Daha Disiplinli", "Dengeli", "Daha Yaratıcı"]),
+        ("Topa Sahipken", "Zaman Geçirme", 7, ["Daha Seyrek", "Standart", "Daha Sık"]),
+        ("Topa Sahipken", "Duran Top Kazanmaya Çalış", 6, ["Top Oyun İçinde Kalsın", "Duran Top Kazanmaya Çalış"]),
+        ("Topa Sahipken", "Sabır", 18, ["Fazla Bekletmeden Orta Aç", "Standart", "Rakip Ceza Alanına Paslaşarak Gir"]),
+        ("Topa Sahipken", "Uzaktan Şutlar", 27, ["Vazgeçir", "Dengeli", "Cesaretlendir"]),
+        ("Topa Sahipken", "Orta Açış Şekli", 26, ["Dengeli", "Havadan Orta Yap", "Sert Orta Yap", "Yerden Orta Yap"]),
+        ("Topa Sahipken", "Dripling", 19, ["Vazgeçir", "Dengeli", "Teşvik et"]),
+        ("Topa Sahipken", "Destek Koşuları", 28, ["Dengeli", "Sol", "Sağ", "Her İki Kanat"]),
+        ("Topa Sahipken", "Oynanacak Bölge", 30, ["Dengeli", "Orta", "Sol", "Sağ", "Her İki Kanat"]),
+        ("Topa Sahipken", "Pas Karşılama", 20, ["Ayağa Pas Ver", "Dengeli", "Koşu Yoluna Pas Yap"]),
+        ("Topa Sahipken", "Oyun Kurulumu Stratejisi", 24, ["Presi Paslaşarak Kır", "Dengeli", "Presi Uzun Topla Kır"]),
+        ("Topa Sahipken", "Aut Atışları", 29, ["Kısa", "Karışık", "Uzun"]),
+        ("Topa Sahipken", "Kalecinin Topu Oyuna Sokması (Hız)", 17, ["Tempoyu Düşür", "Dengeli", "Topu Hızlıca Çıkar"]),
+        ("Topa Sahipken", "Kalecinin Topu Oyuna Sokması", 16, ["Dengeli", "Stoperler", "Bekler", "Kanatlar", "Oyun Kurucu", "Pivot Santrafor", "Rakip Defansın Arkasına"]),
+        ("Top Rakipteyken", "Baskı Hattı", 8, ["Derinde Pres", "Orta Bölgede Pres", "Önde Pres"]),
+        ("Top Rakipteyken", "Savunma Hattı", 9, ["Çok Geride", "Geride", "Standart", "Önde", "Çok Önde"]),
+        ("Top Rakipteyken", "Savunma Hattı Hareketliliği", 15, ["Daha Sık Önde Savun", "Dengeli", "Daha Sık Geriye Yaslan"]),
+        // The game's own labels; the order is the arrows' order, not the wording's.
+        ("Top Rakipteyken", "Pres Şiddeti", 10, ["Çok Daha Az Şiddetli", "Düşük Şiddetli", "Standart", "Çok Şiddetli", "Yüksek Şiddetli"]),
+        ("Top Rakipteyken", "Savunma Geçişi", 11, ["Kademeye Dön", "Standart", "Karşı Pres"]),
+        ("Top Rakipteyken", "Topa Müdahale Ederken", 12, ["Ayakta Savun", "Standart", "Topa Dal"]),
+        ("Top Rakipteyken", "Kaleci Top Dağıtımı - Kısa", 23, ["Hayır", "Evet"]),
+        ("Top Rakipteyken", "Pres Odağı", 25, ["Rakibi Merkezden Oynamaya Zorla", "Dengeli", "Rakibi Kanatlardan Oynamaya Zorla"]),
+        ("Top Rakipteyken", "Rakibe Orta Fırsatı", 22, ["Ortaları Engelle", "Dengeli", "Rakibin Orta Yapmasına İzin Ver"]),
     ];
 
     public static int? IdOf(string name) => All.FirstOrDefault(i => i.Name == name) is { Id: > 0 } found ? found.Id : null;
+
+    static string Norm(string s) => s.Trim().ToLower(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));
+
+    /// <summary>The card and the option's place on it (0 = leftmost) for an instruction name and value as the editor writes them;
+    /// null when either is not known. Close spellings ("Dikine Uzun Pas" / "Dikine Uzun Paslı") are accepted.</summary>
+    public static (int Id, int Index, int Count)? Find(string name, string value)
+    {
+        var card = All.FirstOrDefault(i => Norm(i.Name) == Norm(name));
+        if (card.Options is null)
+            card = All.FirstOrDefault(i => Norm(i.Name).StartsWith(Norm(name), StringComparison.Ordinal) || Norm(name).StartsWith(Norm(i.Name), StringComparison.Ordinal));
+        if (card.Options is null) return null;
+        string v = Norm(value);
+        int at = Array.FindIndex(card.Options, o => Norm(o) == v);
+        if (at < 0) at = Array.FindIndex(card.Options, o => Norm(o).StartsWith(v, StringComparison.Ordinal) || v.StartsWith(Norm(o), StringComparison.Ordinal));
+        return at < 0 ? null : (card.Id, at, card.Options.Length);
+    }
 }

@@ -1230,6 +1230,7 @@ public sealed partial class MainWindow
                 foreach (var v in changed) reportText.AppendLine($"- {v.Name}: {v.Value}");
                 main.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Değer" } }.Concat(changed.Select(v => new[] { v.Name, v.Value })), "260,*"));
             }
+            main.Children.Add(FocusButton("Ana taktiğin talimatlarını oyuna uygula", () => ApplyInstructions(mainValues, "Ana taktik")));
             if (bestShape.Formation != myShape)
                 main.Children.Add(FocusButton($"{bestShape.Formation.Name} dizilişini dene", () =>
                 {
@@ -1281,6 +1282,8 @@ public sealed partial class MainWindow
                 matchCard.Children.Add(DevText($"Ana taktikten değiştirmen gerekenler ({deltas.Count}):", 14, DevPurple, true));
                 matchCard.Children.Add(InstructionTable(new[] { new[] { "Talimat", "Ana taktik", "Bu maç", "Sebep" } }.Concat(deltas), "230,190,220,*"));
             }
+            if (deltas.Count > 0)
+                matchCard.Children.Add(FocusButton("Bu maçın talimatlarını oyuna uygula", () => ApplyInstructions(matchValues, $"{opponent.Name} maçı")));
             report.Children.Add(DevCard($"Bu maça özel ({opponent.Name})", matchCard));
 
             // ---------- Kadro derinliği ----------
@@ -1424,5 +1427,29 @@ public sealed partial class MainWindow
             Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         window.Show(this);
+    }
+
+    /// <summary>Sets the team instructions in the game through the training plugin: every card is moved to its leftmost
+    /// option and then stepped to the wanted one. The mentality is not a card and is left to the user.</summary>
+    void ApplyInstructions(IEnumerable<Instruction> values, string what)
+    {
+        if (Fm27Editor.Core.Training.TrainingBridge.For(backend.Session.Game) is not { HasPlugin: true } bridge)
+        {
+            FocusSay("Antrenman eklentisi kurulu değil: Antrenman Merkezi → Eklentiyi kur.");
+            return;
+        }
+        var lines = new List<string>();
+        var skipped = new List<string>();
+        foreach (var v in values)
+        {
+            if (v.Name == "Zihniyet") continue;
+            if (Fm27Editor.Core.Training.TacticInstructions.Find(v.Name, v.Value) is { } card)
+                lines.Add($"talimat {card.Id} {card.Index} {card.Count}");
+            else skipped.Add($"{v.Name}: {v.Value}");
+        }
+        if (lines.Count == 0) { FocusSay("Uygulanacak talimat yok."); return; }
+        bridge.Send([.. lines]);
+        FocusSay($"{what}: {lines.Count} talimat oyuna gönderildi (Taktikler ekranı açık olmalı)."
+            + (skipped.Count > 0 ? $" Uygulanamayan: {string.Join(", ", skipped)}." : "") + " Continue in FM to see updates.");
     }
 }
