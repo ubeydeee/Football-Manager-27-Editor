@@ -63,7 +63,7 @@ dotnet run --project src/Fm27Editor.Tools -c Release -- players "Kobbie Mainoo"
 
 ## 6. Rules for changes
 
-- **Every feature must work on both Game Pass and Steam.** Anything touching game memory needs its offsets in both `offsets/*.json` profiles and must be measured on both builds. Shared code reads offsets from the profile only; no hard-coded RVAs or build-name checks (`NoSingleBuildCodeTests` and `ProfileParityTests` enforce this).
+- **The owner plays on Game Pass (Windows) only; Game Pass is the build every feature is checked on.** Steam and macOS are not checked and need no separate testing: their columns in the release log may stay **Not checked**. Anything touching game memory still keeps its offsets in every `offsets/*.json` profile, because the parity tests below require it. Shared code reads offsets from the profile only; no hard-coded RVAs or build-name checks (`NoSingleBuildCodeTests` and `ProfileParityTests` enforce this).
 - **Dates** are shown and entered in the user's global date format (`DateSetting`, default DD-MM-YYYY). Use `DateSetting.Format`, `DateSetting.TryParse` and `DateSetting.Hint`; never hard-code a date pattern in UI text. File exports and machine data stay ISO.
 - **Colours** in the UI are written as the dark-theme hex and fetched with `UiKit.Brush("#...")` so the light/dark switch repaints in place. Do not create `SolidColorBrush(Color.Parse(...))` for interface colours. Data colours (kits, club colours) are exempt.
 - **UI style:** dense and plain. No decorative gradients, nested rounded cards, illustrative icons, emoji, taglines or helper text; if a screen needs explaining, fix the layout. Related entities are links that open their own tab. Do not open several windows for the same thing.
