@@ -1494,7 +1494,14 @@ public sealed partial class MainWindow
         int players = 0;
         foreach (var (p, _, list) in tips)
         {
-            if (p.Id is not int id) continue;
+            long id;
+            try
+            {
+                var session = backend.Session;
+                uint index = Fm27Editor.Core.Players.WorkPermitTable.PersonIndexOf(session.Memory, session.Profile, p);
+                id = index < 0x01000000 ? index | 0x01000000L : index;
+            }
+            catch { continue; }
             var cmds = list.Select(t => OppositionCommand(id, t)).OfType<string>().ToList();
             if (cmds.Count > 0) { lines.AddRange(cmds); players++; }
         }
