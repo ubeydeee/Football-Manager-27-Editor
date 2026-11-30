@@ -252,6 +252,7 @@ namespace FMAsistan
                 if (count == 0) return;
                 var getItem = list.GetType().GetMethod("get_Item");
                 Dictionary<uint, ulong> pending = null; InteropReference pendingRef = null;
+                var batch = new Dictionary<long, Dictionary<uint, ulong>>(); InteropReference batchRef = null;
                 for (int i = 0; i < count; i++) {
                     var it = getItem.Invoke(list, new object[] { i });
                     var r = (GetMember(it, "Item3") as Il2CppSystem.Object)?.TryCast<InteropReference>();
@@ -265,14 +266,7 @@ namespace FMAsistan
                             var kv = part.Split(':');
                             if (kv.Length == 2 && kv[0] == "1685218662") long.TryParse(kv[1], out person);
                         }
-                        if (person != 0) {
-                            bool isNew;
-                            lock (Lock) {
-                                if (OppTactic != null && pendingRef.GetPersistentIdentity() != OppTactic.GetPersistentIdentity()) OiKeys.Clear();
-                                isNew = !OiKeys.ContainsKey(person); OiKeys[person] = pending; OppTactic = pendingRef;
-                            }
-                            if (isNew) { Write($"RAKIP oyuncu {person} kanallari yakalandi"); OiDirty = true; }
-                        }
+                        if (person != 0) { batch[person] = pending; batchRef = pendingRef; }
                         pending = null;
                         continue;
                     }
@@ -288,6 +282,16 @@ namespace FMAsistan
                         if (prop == OiMarking || prop == OiPress || prop == OiTackle || prop == OiFoot) keys[prop] = kv2;
                     }
                     if (keys.Count == 4) { pending = keys; pendingRef = r; } else pending = null;
+                }
+                if (batch.Count > 0) {
+                    // A batch with most of an eleven is the screen being (re)built: it replaces what was seen before, so
+                    // players of an earlier opponent or an earlier prediction drop out. A smaller batch is a row refresh.
+                    lock (Lock) {
+                        if (batch.Count >= 8) OiKeys.Clear();
+                        foreach (var kv in batch) { if (!OiKeys.ContainsKey(kv.Key)) Write($"RAKIP oyuncu {kv.Key} kanallari yakalandi"); OiKeys[kv.Key] = kv.Value; }
+                        OppTactic = batchRef;
+                    }
+                    OiDirty = true;
                 }
                 if (OiDirty) {
                     OiDirty = false;

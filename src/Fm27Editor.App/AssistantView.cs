@@ -135,19 +135,15 @@ public sealed partial class MainWindow
         var eleven = new List<SquadPlayer?>();
         if (prefer is not null)
         {
-            var pool = squad.Where(x => prefer.Contains(x.Player.Id!.Value)).ToList();
-            var picks = new SquadPlayer?[formation.Slots.Length];
-            // Keepers first, then the slots in order, each to the preferred player who fits it best.
-            foreach (int i in Enumerable.Range(0, picks.Length).OrderBy(i => formation.Slots[i] == GK ? 0 : 1))
-            {
-                var slot = formation.Slots[i];
-                var pick = pool.Where(x => !used.Contains(x.Player.Id!.Value) && (slot == GK) == (BestPosition(x.Player) == GK))
-                    .OrderByDescending(x => SlotScore(x.Player, slot)).FirstOrDefault();
-                if (pick is not null) { used.Add(pick.Player.Id!.Value); picks[i] = pick; }
-            }
+            var (_, picks) = AssignEleven(squad.Where(x => prefer.Contains(x.Player.Id!.Value)).ToList(), formation);
+            foreach (var pk in picks) if (pk is not null) used.Add(pk.Player.Id!.Value);
             for (int i = 0; i < picks.Length; i++)
-                picks[i] ??= squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (formation.Slots[i] == GK) == (BestPosition(x.Player) == GK))
-                    .OrderByDescending(x => SlotScore(x.Player, formation.Slots[i])).FirstOrDefault() is { } fill && used.Add(fill.Player.Id!.Value) ? fill : null;
+                if (picks[i] is null)
+                {
+                    var fill = squad.Where(x => x.Injury is null && !used.Contains(x.Player.Id!.Value) && (formation.Slots[i] == GK) == (BestPosition(x.Player) == GK))
+                        .OrderByDescending(x => SlotScore(x.Player, formation.Slots[i])).FirstOrDefault();
+                    if (fill is not null) { used.Add(fill.Player.Id!.Value); picks[i] = fill; }
+                }
             return [.. picks];
         }
         foreach (var slot in formation.Slots)
@@ -159,6 +155,27 @@ public sealed partial class MainWindow
             eleven.Add(pick);
         }
         return eleven;
+    }
+
+    /// <summary>Puts the given players (the game's predicted eleven) into the formation's slots: the pairs where a player
+    /// knows the position best go first, so every player lands where the game would play him. The score (the summed
+    /// position familiarity) tells which formation the eleven fits.</summary>
+    static (double Score, SquadPlayer?[] Picks) AssignEleven(List<SquadPlayer> pool, Formation formation)
+    {
+        var picks = new SquadPlayer?[formation.Slots.Length];
+        var used = new HashSet<int>();
+        var pairs = (from i in Enumerable.Range(0, formation.Slots.Length)
+                     from sp in pool
+                     where (formation.Slots[i] == GK) == (BestPosition(sp.Player) == GK)
+                     select (i, sp, fam: Familiarity(sp.Player, formation.Slots[i])))
+                    .OrderByDescending(x => x.fam).ThenByDescending(x => x.sp.Player.CurrentAbility).ToList();
+        double score = 0;
+        foreach (var (i, sp, fam) in pairs)
+        {
+            if (picks[i] is not null || used.Contains(sp.Player.Id!.Value)) continue;
+            picks[i] = sp; used.Add(sp.Player.Id!.Value); score += fam;
+        }
+        return (score, picks);
     }
 
     static double Avg(IEnumerable<(PlayerRecord Player, PlayerPosition Position)> players, params PlayerAttribute[] attributes)
@@ -969,6 +986,7 @@ public sealed partial class MainWindow
         var recent = new WrapPanel();
         var myFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
         var theirFormation = new ComboBox { ItemsSource = Formations, SelectedIndex = 0, Width = 110 };
+        bool pickingFormation = false;
         var note = new TextBox { Watermark = "Notların (rakip raporundan…)", AcceptsReturn = true, Height = 70, TextWrapping = TextWrapping.Wrap };
 
         var lineups = new Grid { ColumnDefinitions = new ColumnDefinitions("*,16,*") };
@@ -1100,6 +1118,18 @@ public sealed partial class MainWindow
             var formation = (Formation)myFormation.SelectedItem!;
             string? key = myClub.Address == MyClubAddress() ? formation.Name : null;
             var left = Lineup($"{myClub.Name} ({formation})", myClub, formation, myBoxes, mySlots, myRoleBoxes, key, freshPlayers);
+            // When the game's predicted eleven is known, the opponent's formation is the one that eleven fits best.
+            if (!pickingFormation && GameOppositionEleven(ReadClubPlayers(opponent.Address)) is { } gameEleven)
+            {
+                var pool = ReadClubPlayers(opponent.Address).Where(x => gameEleven.Contains(x.Player.Id!.Value)).ToList();
+                var best = Formations.OrderByDescending(f => AssignEleven(pool, f).Score).First();
+                if (!ReferenceEquals(best, theirFormation.SelectedItem))
+                {
+                    pickingFormation = true;
+                    theirFormation.SelectedItem = best;
+                    pickingFormation = false;
+                }
+            }
             var right = Lineup($"{opponent.Name} ({theirFormation.SelectedItem})", opponent, (Formation)theirFormation.SelectedItem!, theirBoxes, theirSlots, theirRoleBoxes);
             Grid.SetColumn(right, 2);
             lineups.Children.Add(left);
@@ -1401,7 +1431,7 @@ public sealed partial class MainWindow
             report.Children.Clear();
         };
         myFormation.SelectionChanged += (_, _) => LoadLineups();
-        theirFormation.SelectionChanged += (_, _) => LoadLineups();
+        theirFormation.SelectionChanged += (_, _) => { if (!pickingFormation) LoadLineups(); };
         mine.SelectionChanged += (_, _) => LoadLineups();
 
         Button Wide(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
