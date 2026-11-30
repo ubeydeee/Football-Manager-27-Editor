@@ -319,6 +319,19 @@ namespace FMAsistan
             if (!shallow.Contains("1349481322") && !shallow.Contains("909647904") && !shallow.Contains("1466127682")) return false;
             string d; try { d = Dump(tv, -10); } catch { return false; }
             bool changed = false;
+            // The drop-down's options: 1903577654=DynamicReference{1349481322=<bits>, ..., 909713440=<name>}. The
+            // phase is not in them; the editor tells it from the role's name.
+            const string ok = "1903577654=DynamicReference{1349481322=";
+            for (int at = d.IndexOf(ok); at >= 0; at = d.IndexOf(ok, at + 1)) {
+                int b0 = at + ok.Length, e = d.IndexOf(',', b0); if (e < 0) break;
+                int nm = d.IndexOf("909713440=", e); int nextItem = d.IndexOf(ok, e);
+                if (nm < 0 || (nextItem >= 0 && nm > nextItem)) continue;
+                int n0 = nm + 10, n1 = d.IndexOfAny(new[] { ',', '}' }, n0); if (n1 < 0) break;
+                string bits = d.Substring(b0, e - b0), name = d.Substring(n0, n1 - n0);
+                if (!ulong.TryParse(bits, out _) || name.Length == 0) continue;
+                string key = "?\t" + bits + "|" + name;
+                lock (Lock) if (!RoleNames.ContainsKey(key)) { RoleNames[key] = "\t" + name; changed = true; }
+            }
             const string bk = "909647904=", nk = ", 909713440=";
             for (int at = d.IndexOf(bk); at >= 0; at = d.IndexOf(bk, at + 1)) {
                 int b0 = at + bk.Length, e = d.IndexOf(',', b0); if (e < 0) break;
@@ -332,7 +345,7 @@ namespace FMAsistan
                 string phase = seg.Substring(ph + 11).StartsWith("True") ? "TS" : "TR";
                 string abbr = "";
                 if (ab >= 0) { int a0 = ab + 11, a1 = seg.IndexOf(',', a0); abbr = a1 < 0 ? "" : seg.Substring(a0, a1 - a0); }
-                string key = phase + "\t" + bits;
+                string key = phase + "\t" + bits + "|" + name;
                 lock (Lock) if (!RoleNames.ContainsKey(key)) { RoleNames[key] = abbr + "\t" + name; changed = true; }
             }
             return changed;
@@ -342,9 +355,9 @@ namespace FMAsistan
         {
             var path = Path.Combine(Path.GetDirectoryName(LogPath), "roller.txt");
             var all = new Dictionary<string, string>();
-            try { foreach (var l in File.ReadAllLines(path)) { var p = l.Split('\t'); if (p.Length == 4) all[p[0] + "\t" + p[1]] = p[2] + "\t" + p[3]; } } catch {}
+            try { foreach (var l in File.ReadAllLines(path)) { var p = l.Split('\t'); if (p.Length == 4) all[p[0] + "\t" + p[1] + "|" + p[3]] = p[2] + "\t" + p[3]; } } catch {}
             lock (Lock) foreach (var kv in RoleNames) all[kv.Key] = kv.Value;
-            File.WriteAllLines(path, all.Select(kv => kv.Key + "\t" + kv.Value));
+            File.WriteAllLines(path, all.Select(kv => kv.Key.Split('|')[0] + "\t" + kv.Value));
             Write("ROL menusu: " + all.Count + " rol biliniyor");
         }
 

@@ -172,10 +172,12 @@ public sealed partial class MainWindow
     /// (collected by the plugin), else from the bits read from the user's tactic.</summary>
     static string? RoleFromBits(Fm27Editor.Core.Training.TrainingBridge bridge, ulong bits)
     {
-        if (bridge.ReadRoleNames().TryGetValue(("TS", bits), out var named))
+        // The same bits name a different role in each phase, so only names of in-possession roles count.
+        var ipIds = Catalog() is { } cat ? cat.Roles.Where(r => r.Phase == PossessionPhase.InPossession).Select(r => r.Id).ToHashSet() : null;
+        foreach (var named in bridge.ReadRoleNames().Where(x => x.Bits == bits && x.Phase != "TR"))
         {
             var id = RoleNamesTr.FirstOrDefault(kv => string.Equals(kv.Value, named.Name, StringComparison.OrdinalIgnoreCase)).Key;
-            if (id is not null) return id;
+            if (id is not null && (ipIds is null || ipIds.Contains(id))) return id;
         }
         return InPossessionRoleBits.TryGetValue(bits, out var role) ? role : null;
     }
