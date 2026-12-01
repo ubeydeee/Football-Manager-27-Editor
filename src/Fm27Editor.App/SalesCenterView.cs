@@ -106,6 +106,10 @@ public sealed partial class MainWindow
         int[] ageLimits = [16, 17, 18, 21];
         var ageBox = new ComboBox { ItemsSource = ageLimits.Select(a => $"{a} yaş ve altı").ToArray(), SelectedIndex = 2, HorizontalAlignment = HorizontalAlignment.Stretch, IsVisible = false };
         int Mode() => Math.Max(0, modeBox.SelectedIndex);
+        // Regens are the players the game created: their ids form one block above a gap of about a million (RegenIds).
+        int? firstRegenId = RegenIds.FirstCreatedId(allPlayers.Where(p => p.Id is not null).Select(p => p.Id!.Value));
+        bool IsRegen(PlayerRecord p) => firstRegenId is { } first && p.Id is { } id && id >= first;
+        var originBox = new ComboBox { ItemsSource = new[] { "Hepsi", "Sadece regen (oyunun ürettikleri)", "Sadece gerçek oyuncular" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch, IsVisible = false };
         var ids = new List<PlayerRecord>();
         var detail = new StackPanel { Spacing = 8, Margin = new Thickness(16, 12) };
         IReadOnlyList<ClubEntry>? clubs = null;
@@ -124,6 +128,7 @@ public sealed partial class MainWindow
             int limit = ageLimits[Math.Max(0, ageBox.SelectedIndex)];
             return allPlayers.Where(p => p.Id is not null && p.Club is { Address: not 0 } c && c.Address != myClub && Men(p)
                                          && AgeOf(p) is int a && a <= limit
+                                         && (originBox.SelectedIndex switch { 1 => IsRegen(p), 2 => !IsRegen(p), _ => true })
                                          && (q.Length == 0 || p.DisplayName.Contains(q, StringComparison.CurrentCultureIgnoreCase)))
                 .GroupBy(p => p.Id).Select(g => g.First())
                 .OrderByDescending(p => p.PotentialAbility).ThenByDescending(p => p.CurrentAbility).Take(300).ToList();
@@ -134,7 +139,7 @@ public sealed partial class MainWindow
             var (value, _) = SaleValue(p, allPlayers);
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 3, 12, 3) };
             var left = new StackPanel { Spacing = 1 };
-            left.Children.Add(DevText(p.DisplayName, 13.5, UiKit.TextPrimary, true));
+            left.Children.Add(DevText(p.DisplayName + (IsRegen(p) ? "  · regen" : ""), 13.5, UiKit.TextPrimary, true));
             left.Children.Add(DevText((withClub ? (p.Club?.Name ?? "?") + " · " : "") + $"{AgeOf(p)?.ToString() ?? "?"} yaş · {p.PositionSummary} · CA {p.CurrentAbility}/{p.PotentialAbility}", 11.5, UiKit.TextMuted));
             var right = DevText(value is { } v ? SaleMoney(v) : "-", 12.5, DevPurple, true);
             Grid.SetColumn(right, 1);
@@ -479,18 +484,26 @@ public sealed partial class MainWindow
         modeBox.SelectionChanged += (_, _) =>
         {
             ageBox.IsVisible = Mode() == 2;
+            originBox.IsVisible = Mode() == 2;
             selected = null;
             detail.Children.Clear();
             detail.Children.Add(DevText(Mode() switch { 1 => "Soldan takas etmek istediğin oyuncunu seç.", 2 => "Soldan almak istediğin genç oyuncuyu seç.", _ => "Soldan satmak istediğin oyuncuyu seç." }, 14, UiKit.TextMuted));
             FillList();
         };
         ageBox.SelectionChanged += (_, _) => { if (Mode() == 2) FillList(); };
+        originBox.SelectionChanged += (_, _) =>
+        {
+            if (Mode() != 2) return;
+            FillList();
+            if (originBox.SelectedIndex == 1 && firstRegenId is null) FocusSay("Bu kariyerde oyunun ürettiği oyuncu bulunamadı.");
+        };
 
         var leftPanel = new DockPanel { Margin = new Thickness(12), LastChildFill = true };
         var top = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
         top.Children.Add(DevText("SATIŞ MERKEZİ", 15, DevPurple, true));
         top.Children.Add(modeBox);
         top.Children.Add(ageBox);
+        top.Children.Add(originBox);
         top.Children.Add(search);
         DockPanel.SetDock(top, Dock.Top);
         leftPanel.Children.Add(top);
