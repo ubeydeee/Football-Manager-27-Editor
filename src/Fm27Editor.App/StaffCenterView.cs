@@ -24,6 +24,18 @@ public sealed partial class MainWindow
         (44, "Baş Gözlemci", 1, 0), (14, "Gözlemci", 3, 0), (58, "Transfer Analisti", 1, 0),
     ];
 
+    /// <summary>The board's staff groups as the game's Teknik Ekip screen counts them (filled/allowed), the jobs counted in
+    /// each, the job a gap is filled with, and the key its allowed number is saved under (+1000 for the U19 team).</summary>
+    static readonly (string Name, byte[] Jobs, byte FillJob, int Key)[] StaffCenterSlots =
+    [
+        ("Antrenörler (asistan, genel, kaleci, kondisyon)", [20, 2, 34, 26], 2, 2002),
+        ("Fizyoterapist", [12], 12, 2012),
+        ("Spor Bilimcisi", [48], 48, 2048),
+        ("Performans Analisti", [60], 60, 2060),
+        ("Gözlemci", [14], 14, 2014),
+        ("Transfer Analisti", [58], 58, 2058),
+    ];
+
     /// <summary>Saved head counts: the job code for the first team, 1000 + job code for the U19 team.</summary>
     const int StaffCenterYouthKey = 1000;
 
@@ -92,6 +104,36 @@ public sealed partial class MainWindow
         var hire = FocusButton("En iyi işsizleri al ve görevlendir", () => { });
         hire.IsEnabled = false;
         var result = new StackPanel { Spacing = 2 };
+        var fill = FocusButton("Boş kontenjanları en ucuzlarla doldur", () => { });
+        fill.IsEnabled = false;
+        var slotBoxes = new Dictionary<string, NumericUpDown>();
+        var slotHave = new Dictionary<string, TextBlock>();
+        var slots = new Grid { ColumnDefinitions = new ColumnDefinitions("200,90,*"), Margin = new Thickness(0, 4) };
+        int slotRow = 0;
+        foreach (var (slotName, _, _, key) in StaffCenterSlots)
+        {
+            slots.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var label = DevText(slotName, 13, UiKit.TextPrimary);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            var box = new NumericUpDown { Minimum = 0, Maximum = 40, Increment = 1, FormatString = "0", Width = 80, Margin = new Thickness(0, 2) };
+            box.ValueChanged += (_, _) => { if (loadingCounts) return; store.StaffQuota[(Youth() ? StaffCenterYouthKey : 0) + key] = (int)(box.Value ?? 0); SaveFocus(); };
+            var have = DevText("", 12, UiKit.TextMuted);
+            have.VerticalAlignment = VerticalAlignment.Center;
+            have.Margin = new Thickness(10, 0, 0, 0);
+            Grid.SetRow(label, slotRow); Grid.SetRow(box, slotRow); Grid.SetRow(have, slotRow);
+            Grid.SetColumn(box, 1); Grid.SetColumn(have, 2);
+            slots.Children.Add(label); slots.Children.Add(box); slots.Children.Add(have);
+            slotBoxes[slotName] = box; slotHave[slotName] = have;
+            slotRow++;
+        }
+        void LoadSlots()
+        {
+            loadingCounts = true;
+            foreach (var (slotName, _, _, key) in StaffCenterSlots)
+                slotBoxes[slotName].Value = store.StaffQuota.TryGetValue((Youth() ? StaffCenterYouthKey : 0) + key, out var saved) ? saved : 0;
+            loadingCounts = false;
+        }
+        LoadSlots();
 
         DateOnly Today() => session.ReadGameDate() ?? throw new InvalidOperationException(Loc.S("The in-game date could not be read"));
 
@@ -124,10 +166,13 @@ public sealed partial class MainWindow
             else if (ours.Count == 0) current.Children.Add(DevText(Youth() ? "U19 takımında teknik personel yok." : "Kulüpte senden başka teknik personel yok.", 12.5, UiKit.TextMuted));
             foreach (var (job, _, _, _) in StaffCenterJobs)
                 haveLabels[job].Text = $"takımda {ours.Count(x => x.Staff.JobCode == job)}";
+            foreach (var (slotName, jobs, _, _) in StaffCenterSlots)
+                slotHave[slotName].Text = $"takımda {ours.Count(x => x.Staff.JobCode is { } j && jobs.Contains((byte)j))}";
             armed = false;
             fire.Content = Youth() ? "Bütün U19 teknik heyetini kov" : "Bütün teknik heyeti kov";
             fire.IsEnabled = ours.Count > 0;
             hire.IsEnabled = club is not null && (!Youth() || youth is not null);
+            fill.IsEnabled = hire.IsEnabled;
         }
 
         // keepStatus: a reload after an action leaves that action's result line in place.
@@ -159,13 +204,15 @@ public sealed partial class MainWindow
             Refresh();
         };
 
-        hire.Click += async (_, _) =>
+        // One signing run: each request is (job, how many, label); cheapest picks the lowest-reputation, lowest-ability free
+        // agents (to fill the board's slots for little), otherwise the best for the job.
+        async Task SignRun(string title, Func<List<(StaffRecord Staff, Fm27Editor.Core.Players.OfferContract? Contract)>, IEnumerable<(byte Job, int Want, string Name)>> requests, bool cheapest)
         {
             if (club is null) return;
             if (!DateBox.TryParse(expiryBox.Text, out var expiry)) { status.Text = Loc.F("Enter the contract end as {0}", DateSetting.Hint); return; }
             DateOnly today;
             try { today = Today(); } catch (Exception ex) { status.Text = UserMessage.For(ex); return; }
-            hire.IsEnabled = false;
+            hire.IsEnabled = false; fill.IsEnabled = false;
             teamBox.IsEnabled = false;
             await Reload();
             var ours = Ours(today);
@@ -177,15 +224,18 @@ public sealed partial class MainWindow
             result.Children.Clear();
             int signed = 0;
             var failed = new List<string>();
-            using (backend.Edits.Group("Staff", "Personel Merkezi", "En iyi işsizleri al"))
-                foreach (var (job, name, _, _) in StaffCenterJobs)
+            using (backend.Edits.Group("Staff", "Personel Merkezi", title))
+                foreach (var (job, want, name) in requests(ours))
                 {
-                    int want = (int)(counts[job].Value ?? 0) - (onlyMissing.IsChecked == true ? ours.Count(x => x.Staff.JobCode == job) : 0);
                     if (want <= 0) continue;
                     var picks = new List<string>();
                     int tried = 0;
                     string? reason = null;
-                    foreach (var s in free.Where(s => !used.Contains(s.Address)).OrderByDescending(s => StaffRoleScore.Score(job, s)).ThenByDescending(s => s.CurrentAbility))
+                    var pool = free.Where(s => !used.Contains(s.Address));
+                    var order = cheapest
+                        ? pool.OrderBy(s => s.CurrentReputation).ThenBy(s => s.CurrentAbility)
+                        : pool.OrderByDescending(s => StaffRoleScore.Score(job, s)).ThenByDescending(s => s.CurrentAbility);
+                    foreach (var s in order)
                     {
                         // Stop after 25 refusals in a row for one role: the same reason will not change down the list.
                         if (picks.Count >= want || tried - picks.Count >= 25) break;
@@ -210,7 +260,15 @@ public sealed partial class MainWindow
             status.Text = $"{signed} personel " + (Youth() ? "U19 takımına" : "kulübe") + $" alındı ve görevine atandı ({free.Count} kulüpsüz aday)." + (failed.Count > 0 ? $" {failed.Count} kişi alınamadı ({string.Join("; ", failed.Take(3))})." : "") + " Continue in FM to see updates.";
             await Reload(keepStatus: true);
             teamBox.IsEnabled = true;
-        };
+        }
+
+        hire.Click += async (_, _) => await SignRun("En iyi işsizleri al", ours => StaffCenterJobs.Select(j =>
+            (j.Job, (int)(counts[j.Job].Value ?? 0) - (onlyMissing.IsChecked == true ? ours.Count(x => x.Staff.JobCode == j.Job) : 0), j.Name)), cheapest: false);
+
+        // The board's slots: the game shows each group as filled/allowed; what is left is filled with the cheapest people.
+        // Goalkeeping and fitness coaches count in the coaches' group but the gaps are filled with ordinary coaches.
+        fill.Click += async (_, _) => await SignRun("Boş kontenjanları doldur", ours => StaffCenterSlots.Select(g =>
+            (g.FillJob, (int)(slotBoxes[g.Name].Value ?? 0) - ours.Count(x => x.Staff.JobCode is { } j && g.Jobs.Contains((byte)j)), g.Name)), cheapest: true);
 
         var detail = new StackPanel { Spacing = 10, Margin = new Thickness(16, 12) };
         detail.Children.Add(DevText("PERSONEL MERKEZİ", 15, DevPurple, true));
@@ -227,8 +285,13 @@ public sealed partial class MainWindow
         hireBody.Children.Add(FocusRow(FocusLabel("Sözleşme bitişi"), expiryBox));
         hireBody.Children.Add(DevText("Futbol Direktörü, Teknik Direktör, Kiralık Sorumlusu, doktorlar, Baş Performans Analisti ve U19 menajeri henüz atanamıyor.", 12, UiKit.TextMuted));
         hireBody.Children.Add(hire);
-        hireBody.Children.Add(result);
         detail.Children.Add(DevCard("Görev başına kadro", hireBody));
+        var slotBody = new StackPanel { Spacing = 6 };
+        slotBody.Children.Add(slots);
+        slotBody.Children.Add(DevText("Oyunun Teknik Ekip ekranındaki izin verilen sayıyı yaz (8/10 ise 10). Kalan boşluk en düşük itibarlı, en ucuz işsizlerle dolar; antrenör boşlukları genel antrenörle dolar.", 12, UiKit.TextMuted));
+        slotBody.Children.Add(fill);
+        detail.Children.Add(DevCard("Boş kontenjan", slotBody));
+        detail.Children.Add(result);
 
         new Window
         {
@@ -246,7 +309,7 @@ public sealed partial class MainWindow
             else if (status.Text == "Kulüp okunuyor…") status.Text = "";
             Refresh();
         }));
-        teamBox.SelectionChanged += (_, _) => { LoadCounts(); result.Children.Clear(); Refresh(); };
+        teamBox.SelectionChanged += (_, _) => { LoadCounts(); LoadSlots(); result.Children.Clear(); Refresh(); };
         _ = Reload();
     }
 }
