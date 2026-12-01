@@ -45,7 +45,9 @@ public sealed class FreeStaffSigning(IProcessMemory memory, OffsetProfile profil
             person + (ulong)(joinedAt - rel.PlayerPerson));
     }
 
-    public FreeStaffSigningPlan Plan(StaffRecord staff, ClubEntry to, byte job, int wage, DateOnly today, DateOnly expiry)
+    /// <param name="team">The club team the job is with (a youth team, say); the first team when null. The traces only
+    /// measured first-team jobs; a youth-team job writes the same records naming that team.</param>
+    public FreeStaffSigningPlan Plan(StaffRecord staff, ClubEntry to, byte job, int wage, DateOnly today, DateOnly expiry, TeamEntry? team = null)
     {
         var S = profile.Staff ?? throw new InvalidOperationException("No staff offsets");
         var C = profile.Contract ?? throw new InvalidOperationException("No contract offsets");
@@ -74,7 +76,8 @@ public sealed class FreeStaffSigning(IProcessMemory memory, OffsetProfile profil
 
         if (to.Id is not > 0 || Pointer(to.Address, "club vtable") != moduleBase + K.ClubVtableRva) throw new StaleObjectException("Club changed");
         GenderGuard.EnsureMenClub(memory, profile, to.Address);
-        var first = to.FirstTeam ?? throw new InvalidOperationException($"{to.DisplayName} has no first team");
+        if (team is not null && (team.Club != to.Address || !to.Teams.Contains(team))) throw new InvalidOperationException("That team is not the club's");
+        var first = team ?? to.FirstTeam ?? throw new InvalidOperationException($"{to.DisplayName} has no first team");
         if (Pointer(first.Address, "team vtable") != moduleBase + T.VtableRva || Pointer(first.Address + (ulong)C.TeamClub, "team club") != to.Address)
             throw new StaleObjectException("Team changed");
 

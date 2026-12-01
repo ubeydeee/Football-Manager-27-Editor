@@ -276,8 +276,13 @@ namespace FMAsistan
                                 }
                         } else if (!oopDone && v.Contains("out-of-possession-overview-line-of-engagement") && labels.Count > 0) {
                             // The order of this block is not fixed, so the raw labels go to the editor, which lines them up
-                            // with the cards by their options.
-                            lock (Lock) TacticValues["#OOP"] = string.Join("|", labels.Skip(Math.Max(0, labels.Count - 9)));
+                            // with the cards by their options. Only a full overview (nine cards) replaces the block; a
+                            // refresh of a few rows is kept apart so it cannot wipe the cards it does not carry.
+                            var block = labels.Skip(Math.Max(0, labels.Count - 9)).ToList();
+                            lock (Lock) {
+                                if (block.Count >= 8) { TacticValues["#OOP"] = string.Join("|", block); TacticValues.Remove("#OOPPART"); }
+                                else TacticValues["#OOPPART"] = string.Join("|", block);
+                            }
                             oopDone = true; changed = true;
                         }
                         continue;
@@ -629,8 +634,9 @@ namespace FMAsistan
                 string why;
                 string nextDiff = next.HasValue && diff.TryGetValue(next.Value, out var nd) ? nd : "normal";
                 if (sincePrev > 1 && toNext > 2 && streak >= 4 && d.DayOfWeek != DayOfWeek.Monday) {
-                    s = new[] { 301, 300, 400 }; streak = 0;
-                    outp.AddRange(Lines(d, s)); explain.Add(Explain(d, s, "4 gun ust uste calisma: dinlenme gunu")); continue;
+                    // Rejenerasyon mac sonrasi icindir; macsiz dinlenme gunu Dinlenme olur, kaynasma yalnizca mutluluk dusukse.
+                    s = moodLow ? new[] { 300, 300, (bond++ % 2 == 0) ? 400 : 401 } : new[] { 300, 300, 300 }; streak = 0;
+                    outp.AddRange(Lines(d, s)); explain.Add(Explain(d, s, moodLow ? "4 gun ust uste calisma: dinlenme gunu, mutluluk dusuk, kaynasma" : "4 gun ust uste calisma: dinlenme gunu")); continue;
                 }
                 int[] Prep() => nextDiff == "zor" ? new[] { 103, 105, 104 } : nextDiff == "kolay" ? new[] { 100, 101, 102 } : new[] { 102, 104, 106 };
                 int[] AfterMatch() => moodLow ? new[] { (bond++ % 2 == 0) ? 400 : 401, 301, 300 } : new[] { 301, 300, 300 };
@@ -642,11 +648,15 @@ namespace FMAsistan
                 else {
                     int a = PickTac(order, tu, weekCount, ref rot), b = PickTac(order, tu, weekCount, ref rot);
                     int third;
-                    if (sincePrev == 2 && toNext >= 4) third = 302;
+                    // Tek macli haftada (iki mac arasi 7-9 gun) Carsamba'nin ucuncu seansi Dinlenme: bes gun ust uste uc seans
+                    // calisilmasin. Macsiz donemde bunu 4 gunluk dinlenme kurali yapar.
+                    bool midweekRest = d.DayOfWeek == DayOfWeek.Wednesday && sincePrev >= 3 && toNext >= 3 && sincePrev + toNext <= 9;
+                    if (midweekRest) third = 300;
+                    else if (sincePrev == 2 && toNext >= 4) third = 302;
                     else if (toNext >= 5 && sincePrev >= 4 && streak == 2) third = 303;
                     else third = devs[dev++ % devs.Length];
                     s = new[] { a, b, third };
-                    why = toNext >= 6 ? "macsiz donem: taktik yukleme" : "normal gun: zayif alanlara taktik";
+                    why = midweekRest ? "tek macli hafta: carsamba ucuncu seans dinlenme" : toNext >= 6 ? "macsiz donem: taktik yukleme" : "normal gun: zayif alanlara taktik";
                 }
                 if (sincePrev == 1 || s[0] == 300 || s[1] == 300) streak = 0; else streak++;
                 outp.AddRange(Lines(d, s));

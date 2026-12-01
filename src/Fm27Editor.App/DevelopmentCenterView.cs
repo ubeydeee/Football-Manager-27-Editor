@@ -58,10 +58,42 @@ public sealed partial class MainWindow
         },
     };
 
+    /// <summary>
+    /// The attributes the match engine leans on most for the player's best position. Community testing up to FM24 (FM-Arena,
+    /// the Reddit match-engine test) found Pace and Acceleration far ahead, then Jumping Reach, Strength, Balance, Agility,
+    /// Anticipation, Concentration and Dribbling; each position keeps those that matter for it, plus its own (keepers: their
+    /// shot-stopping set). Not measured on FM27 yet.
+    /// </summary>
+    static PlayerAttribute[] MetaAttributes(PlayerRecord p)
+    {
+        var slot = Enum.GetValues<PlayerPosition>().Where(x => (int)x < p.Positions.Length).MaxBy(x => p.Position(x));
+        return slot switch
+        {
+            PlayerPosition.Goalkeeper => [PlayerAttribute.Reflexes, PlayerAttribute.OneOnOnes, PlayerAttribute.Agility, PlayerAttribute.AerialReach,
+                PlayerAttribute.Handling, PlayerAttribute.Concentration, PlayerAttribute.Anticipation, PlayerAttribute.Acceleration],
+            PlayerPosition.DefenderCentral => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.JumpingReach, PlayerAttribute.Strength,
+                PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Positioning, PlayerAttribute.Balance, PlayerAttribute.Agility],
+            PlayerPosition.DefenderLeft or PlayerPosition.DefenderRight or PlayerPosition.WingBackLeft or PlayerPosition.WingBackRight =>
+                [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.Agility, PlayerAttribute.Balance, PlayerAttribute.Stamina,
+                 PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Dribbling, PlayerAttribute.Strength],
+            PlayerPosition.DefensiveMidfielder => [PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Pace, PlayerAttribute.Acceleration,
+                PlayerAttribute.Strength, PlayerAttribute.Positioning, PlayerAttribute.Balance, PlayerAttribute.Agility, PlayerAttribute.JumpingReach],
+            PlayerPosition.MidfielderCentral => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.Anticipation, PlayerAttribute.Concentration,
+                PlayerAttribute.Agility, PlayerAttribute.Balance, PlayerAttribute.Dribbling, PlayerAttribute.Stamina, PlayerAttribute.Strength],
+            PlayerPosition.Striker => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.JumpingReach, PlayerAttribute.Strength,
+                PlayerAttribute.Dribbling, PlayerAttribute.Balance, PlayerAttribute.Agility, PlayerAttribute.Anticipation, PlayerAttribute.Concentration],
+            _ => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.Dribbling, PlayerAttribute.Agility, PlayerAttribute.Balance,
+                  PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Strength],
+        };
+    }
+
+    /// <summary>Plan step choices: everything but hidden attributes and personality, which only free targets give.</summary>
+    static List<FocusStat> PlanStats() => FocusStats.Where(x => !DevHidden.Contains(x.Key)).ToList();
+
     static IBrush DevValueColor(int value) => value >= 16 ? DevGreen : value >= 11 ? UiKit.TextPrimary : value >= 6 ? DevAmber : UiKit.Brush("#EF4444");
 
     static string DevStatus(int id, FocusPlan? plan, bool running) =>
-        plan is null || plan.Steps.Count == 0 ? "" : running ? "ÇALIŞIYOR" : plan.Active ? "OTOMATİK" : "DURUYOR";
+        plan is null || plan.Steps.Count == 0 && plan.InjuryTarget <= 0 && plan.Targets.Count == 0 ? "" : running ? "ÇALIŞIYOR" : plan.Active ? "OTOMATİK" : "DURUYOR";
 
     static IBrush DevStatusColor(string status) => status switch { "ÇALIŞIYOR" => DevGreen, "OTOMATİK" => DevAmber, _ => DevGrey };
 
@@ -374,7 +406,7 @@ public sealed partial class MainWindow
                     {
                         if (p.Id is not { } i) continue;
                         if (filter.SelectedIndex == 4 ? p.Club?.Address == club && club is not null
-                                                      : plans.TryGetValue(i, out var pl) && pl.Steps.Count > 0)
+                                                      : plans.TryGetValue(i, out var pl) && (pl.Steps.Count > 0 || pl.Targets.Count > 0))
                             byId.TryAdd(i, p);
                     }
                     found = byId.Values.Select(p => session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p);
@@ -384,7 +416,7 @@ public sealed partial class MainWindow
                 else if (filter.SelectedIndex == 0)
                 {
                     var byId = new Dictionary<int, PlayerRecord>();
-                    foreach (var p in all) if (p.Id is { } i && plans.TryGetValue(i, out var pl) && (pl.Steps.Count > 0 || pl.Active)) byId.TryAdd(i, p);
+                    foreach (var p in all) if (p.Id is { } i && plans.TryGetValue(i, out var pl) && (pl.Steps.Count > 0 || pl.Targets.Count > 0 || pl.Active)) byId.TryAdd(i, p);
                     // Current CA for planned players; the list read at Load Game is older.
                     found = byId.Values.Select(p => session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p);
                 }
@@ -474,6 +506,24 @@ public sealed partial class MainWindow
         int? roleFilledFor = null;
         var rounds = new TextBox { Text = "2", Width = 56 };
         ToolTip.SetTip(rounds, "Şablondaki özellikler sırayla kaç tur eklensin.");
+        // Free targets: hidden/personality card and new-position card.
+        var hiddenPick = new ComboBox { Width = 260, MaxDropDownHeight = 420 };
+        var hiddenTarget = new TextBox { Watermark = "1-20", Width = 60 };
+        var hiddenDays = new TextBox { Text = "30", Width = 56 };
+        var hiddenList = new ListBox { Height = 130, Background = UiKit.SurfaceAlt };
+        var positionPick = new ComboBox { Width = 260, MaxDropDownHeight = 420 };
+        var positionTarget = new TextBox { Text = "20", Width = 60 };
+        var positionDays = new TextBox { Text = "15", Width = 56 };
+        var positionList = new ListBox { Height = 110, Background = UiKit.SurfaceAlt };
+        ToolTip.SetTip(hiddenTarget, "Değer bu sayıya kadar yükselir ya da düşer.");
+        ToolTip.SetTip(hiddenDays, "Kaç oyun gününde bir 1 puan.");
+        ToolTip.SetTip(positionTarget, "20 = Usta (Natural).");
+        ToolTip.SetTip(positionDays, "Kaç oyun gününde bir 1 puan.");
+        var metaGoal = new TextBox { Text = "20", Width = 56 };
+        ToolTip.SetTip(metaGoal, "Meta özellikler bu değere kadar yükseltilir (1-20). Rol planındaki özellik başına sınır burada yok.");
+        var metaFirst = new CheckBox { Content = "Planın sırasında öne al", IsChecked = true };
+        var metaText = DevText("", 12.5, UiKit.TextSecondary);
+        metaText.TextWrapping = TextWrapping.Wrap;
 
         // Özellik tablosu
         var attributeGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), Margin = new Thickness(0, 2) };
@@ -500,13 +550,19 @@ public sealed partial class MainWindow
         void FillChoices(PlayerRecord p)
         {
             int index = Math.Max(0, stat.SelectedIndex);
-            stat.ItemsSource = FocusStats.Select(s => new FocusChoice(s.Key, $"{s.Name}   [{FocusValue(p, s.Key)}]   {CostText(FocusCost(p, s.Key))}")).ToList();
+            stat.ItemsSource = PlanStats().Select(s => new FocusChoice(s.Key, $"{s.Name}   [{FocusValue(p, s.Key)}]   {CostText(FocusCost(p, s.Key))}")).ToList();
             stat.SelectedIndex = index;
         }
 
         void Choose(string key)
         {
-            int index = Array.FindIndex(FocusStats, s => s.Key == key);
+            if (DevHidden.Contains(key))
+            {
+                hiddenPick.SelectedIndex = Array.IndexOf(DevHidden, key);
+                FocusSay($"Seçildi: {FocusName(key)}. Gizli ve karakter hedefleri kartından hedef ver.");
+                return;
+            }
+            int index = PlanStats().FindIndex(s => s.Key == key);
             if (index >= 0) stat.SelectedIndex = index;
             FocusSay($"Seçildi: {FocusName(key)}. Plana eklemek için 'Ekle'ye bas.");
         }
@@ -651,6 +707,8 @@ public sealed partial class MainWindow
                 if (roleChoices.Count == 0) FocusSay("FM27 rol kataloğu bulunamadı; rol hedefi kullanılamıyor.");
             }
             finishText.Text = FinishEstimate(plan, planNeed, planLeft);
+            UpdateMeta();
+            FillTargets(p, plan);
             chartHost.Content = HistoryChart(plan);
             UpdateProjection();
         }
@@ -805,6 +863,84 @@ public sealed partial class MainWindow
             SaveFocus();
             ReloadTemplates(null);
         });
+        // ---------- Meta gelişim ----------
+        List<FocusStep> MetaSteps(PlayerRecord p, int goal) =>
+            MetaAttributes(p).Select(a => "A:" + a)
+                .Where(k => (planValues.TryGetValue(k, out int planned) ? planned : FocusValue(p, k)) < goal)
+                .Select(k => new FocusStep { Key = k, Target = goal }).ToList();
+        int MetaGoal() => int.TryParse((metaGoal.Text ?? "").Trim(), out int g) && g >= 1 && g <= 20 ? g : 20;
+        void UpdateMeta()
+        {
+            if (selected is not { } p) { metaText.Text = ""; return; }
+            int goal = MetaGoal();
+            var keys = MetaAttributes(p).Select(a => "A:" + a).ToList();
+            var steps = MetaSteps(p, goal);
+            var est = EstimateSteps(p, steps, 0, new Dictionary<string, int>(planValues));
+            double cost = est.Sum(e => e.Cost);
+            double free = planLeft - planNeed - cost;
+            metaText.Text = "Bu mevkinin meta özellikleri: " + string.Join(" · ", keys.Select(k => $"{FocusName(k)} {FocusValue(p, k)}")) + "\n" +
+                (steps.Count == 0 ? $"Hepsi zaten {goal} (ya da planda {goal}'ye çıkıyor)."
+                    : $"{goal}'ye çıkarmak: {est.Sum(e => e.Points)} puan ≈ {cost:0.0} CA. " +
+                      (free >= 0 ? $"PA'ya kalan CA'ya sığıyor (boşta ≈ {free:0.0})." : $"PA'ya kalan CA'yı {-free:0.0} aşıyor: PA'ya ulaşınca kalan puanlar verilmez."));
+        }
+        metaGoal.TextChanged += (_, _) => UpdateMeta();
+        var makeMetaPlan = FocusButton("Meta planı ekle", () =>
+        {
+            if (Plan() is not { } plan || selected is null) return;
+            if (!int.TryParse((metaGoal.Text ?? "").Trim(), out int goal) || goal < 1 || goal > 20) { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
+            var added = MetaSteps(selected, goal);
+            if (added.Count == 0) { FocusSay($"Meta özelliklerin hepsi zaten {goal}."); return; }
+            if (metaFirst.IsChecked == true) plan.Steps.InsertRange(Math.Min(plan.Done, plan.Steps.Count), added);
+            else plan.Steps.AddRange(added);
+            Changed();
+            FocusSay($"Meta planı: {added.Count} özellik {goal}'ye kadar plana eklendi.");
+        });
+        makeMetaPlan.Classes.Add("accent");
+
+        // ---------- Gizli, karakter ve mevki hedefleri (CA harcamaz) ----------
+        string TargetLine(PlayerRecord p, FocusTarget t)
+        {
+            int value = FocusValue(p, t.Key);
+            int goal = Math.Clamp(t.Target, 1, 20);
+            string state = value == goal ? "hedefte" : $"{t.Days} günde bir 1 puan, yaklaşık {Math.Abs(goal - value) * Math.Max(1, t.Days)} gün";
+            return $"{FocusName(t.Key).Replace("Gizli: ", "").Replace("Karakter: ", "").Replace("Mevki: ", "")}: {value} → {goal}  ({state})";
+        }
+        void FillTargets(PlayerRecord p, FocusPlan plan)
+        {
+            if (MigrateTargets(plan)) SaveFocus();
+            int h = hiddenPick.SelectedIndex, m = positionPick.SelectedIndex;
+            hiddenPick.ItemsSource = DevHidden.Select(k => new FocusChoice(k, $"{FocusName(k)}   [{FocusValue(p, k)}]")).ToList();
+            hiddenPick.SelectedIndex = h;
+            var positionKeys = FocusStats.Where(x => x.Key.StartsWith("M:", StringComparison.Ordinal)).ToList();
+            positionPick.ItemsSource = positionKeys.Select(x => new FocusChoice(x.Key, $"{x.Name.Replace("Mevki: ", "")}   [{FocusValue(p, x.Key)}]")).ToList();
+            positionPick.SelectedIndex = m;
+            hiddenList.ItemsSource = plan.Targets.Where(t => !t.Key.StartsWith("M:", StringComparison.Ordinal)).Select(t => TargetLine(p, t)).ToList();
+            positionList.ItemsSource = plan.Targets.Where(t => t.Key.StartsWith("M:", StringComparison.Ordinal)).Select(t => TargetLine(p, t)).ToList();
+        }
+        void AddTarget(ComboBox pick, TextBox targetBox, TextBox daysBox)
+        {
+            if (Plan() is not { } plan || selected is null || pick.SelectedItem is not FocusChoice c) { FocusSay("Önce listeden seç."); return; }
+            if (!int.TryParse((targetBox.Text ?? "").Trim(), out int goal) || goal < 1 || goal > 20) { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
+            if (!int.TryParse((daysBox.Text ?? "").Trim(), out int days) || days < 1 || days > 365) { FocusSay("Gün aralığı 1 ile 365 arasında olmalı."); return; }
+            var existing = plan.Targets.FirstOrDefault(t => t.Key == c.Key);
+            if (existing is null) plan.Targets.Add(new FocusTarget { Key = c.Key, Target = goal, Days = days });
+            else { existing.Target = goal; existing.Days = days; }
+            Changed();
+            FocusSay($"{FocusName(c.Key)}: {days} günde bir 1 puan, {goal}'e kadar." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas."));
+        }
+        void RemoveTarget(ListBox list, bool positions)
+        {
+            if (Plan() is not { } plan) return;
+            var own = plan.Targets.Where(t => t.Key.StartsWith("M:", StringComparison.Ordinal) == positions).ToList();
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= own.Count) { FocusSay("Önce listeden bir hedef seç."); return; }
+            plan.Targets.Remove(own[list.SelectedIndex]);
+            Changed();
+        }
+        var addHidden = FocusButton("Ekle / güncelle", () => AddTarget(hiddenPick, hiddenTarget, hiddenDays));
+        var removeHidden = FocusButton("Seçileni sil", () => RemoveTarget(hiddenList, false));
+        var addPosition = FocusButton("Ekle / güncelle", () => AddTarget(positionPick, positionTarget, positionDays));
+        var removePosition = FocusButton("Seçileni sil", () => RemoveTarget(positionList, true));
+
         var makeRolePlan = FocusButton("Bu role göre plan oluştur", () =>
         {
             if (Plan() is not { } plan || selected is null || roleBox.SelectedItem is not RoleChoice rc) { FocusSay("Önce bir rol seç."); return; }
@@ -1015,6 +1151,23 @@ public sealed partial class MainWindow
         traitBody.Children.Add(traitList);
         traitBody.Children.Add(FocusRow(FocusButton("Yukarı", () => MoveTrait(-1)), FocusButton("Aşağı", () => MoveTrait(1)), removeTrait));
         traitBody.Children.Add(traitState);
+        var metaBody = new StackPanel { Spacing = 8 };
+        metaBody.Children.Add(metaText);
+        metaBody.Children.Add(FocusRow(FocusLabel("Hedef"), metaGoal, metaFirst, makeMetaPlan));
+        metaBody.Children.Add(DevText("Her meta özellik hedefe kadar tek adım olarak eklenir; özellik başına +4 gibi bir sınır yoktur, Güç de 20'ye kadar gider. Puanlar diğer adımlar gibi oyuncunun kazandığı CA'yla verilir; PA'ya ulaşınca durur. Liste FM24'e kadarki topluluk testlerine dayanır, FM27'de henüz ölçülmedi.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Meta gelişim", metaBody));
+        var hiddenBody = new StackPanel { Spacing = 8 };
+        hiddenBody.Children.Add(FocusRow(hiddenPick, FocusLabel("Hedef"), hiddenTarget, FocusLabel("kaç günde bir"), hiddenDays, addHidden));
+        hiddenBody.Children.Add(hiddenList);
+        hiddenBody.Children.Add(FocusRow(removeHidden));
+        hiddenBody.Children.Add(DevText("Tutarlılık, Önemli Maçlar, Çok Yönlülük, Sertlik, Sakatlık Eğilimi ve karakter özellikleri CA'nın içinde değil: burada CA harcamadan, kendi takviminde birer puan yükselir ya da düşer (hedef şu anki değerden düşükse düşer). Plan çalışırken (Başlat) uygulanır; bu özellikler artık plan adımı olarak eklenmez.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Gizli ve karakter hedefleri (CA harcamaz)", hiddenBody));
+        var positionBody = new StackPanel { Spacing = 8 };
+        positionBody.Children.Add(FocusRow(positionPick, FocusLabel("Hedef"), positionTarget, FocusLabel("kaç günde bir"), positionDays, addPosition));
+        positionBody.Children.Add(positionList);
+        positionBody.Children.Add(FocusRow(removePosition));
+        positionBody.Children.Add(DevText("Oyuncu seçtiğin mevkide yavaş yavaş ustalaşır (20 = Usta). CA harcamaz, plandaki diğer adımları beklemez.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Yeni mevki öğrenme (CA harcamaz)", positionBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
@@ -1027,8 +1180,8 @@ public sealed partial class MainWindow
         leftTop.Children.Add(peopleCount);
         var leftBottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
         Button WideButton(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
-        leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (kadroda seçtiklerine)", () =>
-            FocusSay("Toplu plan için kadro ekranında oyuncuları işaretle, Presets kartındaki 'Toplu kariyer planı'na bas."))));
+        leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (meta dahil)", ShowBulkPicker)));
+        leftBottom.Children.Add(WideButton(FocusButton("Gelişim raporu", ShowDevelopmentReport)));
         leftBottom.Children.Add(WideButton(FocusButton("Kadro gelişim panosu", ShowSquadBoard)));
         leftBottom.Children.Add(WideButton(FocusButton("Ayarlar", ShowFocusSettings)));
         DockPanel.SetDock(leftTop, Dock.Top);

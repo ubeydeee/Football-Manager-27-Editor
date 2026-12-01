@@ -25,6 +25,16 @@ public sealed partial class MainWindow
         public int MinCa { get; set; }
     }
 
+    /// <summary>A value raised or lowered one point every <see cref="Days"/> game days until <see cref="Target"/>, paying no CA:
+    /// hidden attributes, personality and position familiarity.</summary>
+    sealed class FocusTarget
+    {
+        public string Key { get; set; } = "";
+        public int Target { get; set; }
+        public int Days { get; set; } = 30;
+        public string LastDate { get; set; } = "";
+    }
+
     sealed class FocusPlan
     {
         public string Name { get; set; } = "";
@@ -43,6 +53,14 @@ public sealed partial class MainWindow
         // Traits the user picked, given in this order once development is finished.
         public List<int> TraitQueue { get; set; } = [];
         public string LastTraitDate { get; set; } = "";
+        // Injury proneness is lowered one point every InjuryDays game days down to InjuryTarget (0 = off); no CA is spent.
+        public int InjuryTarget { get; set; }
+        public int InjuryDays { get; set; } = 30;
+        public string LastInjuryDate { get; set; } = "";
+        // Free targets (hidden, personality, positions); the injury fields above are moved here on first use.
+        public List<FocusTarget> Targets { get; set; } = [];
+        // "yyyy-MM-dd|key=value;..." about once a game week, for the development report.
+        public List<string> Snapshots { get; set; } = [];
     }
 
     sealed class FocusCustomTemplate
@@ -92,6 +110,8 @@ public sealed partial class MainWindow
         public List<int> SeenYouth { get; set; } = [];
         // Assistant: my eleven per formation, one "playerId|position|roleId" per slot (empty parts = automatic).
         public Dictionary<string, List<string>> MyLineups { get; set; } = [];
+        // Personel Merkezi: wanted head count per staff job code.
+        public Dictionary<int, int> StaffQuota { get; set; } = [];
     }
 
     sealed class FocusShare
@@ -221,7 +241,7 @@ public sealed partial class MainWindow
 
     /// <summary>Built-in templates take the CA box; saved templates keep the CA and target of their own steps.</summary>
     static IEnumerable<FocusStep> ExpandTemplate(FocusTemplateItem template, int rounds, int ca) =>
-        Enumerable.Range(0, rounds).SelectMany(_ => template.Steps).Select(s =>
+        Enumerable.Range(0, rounds).SelectMany(_ => template.Steps).Where(s => !DevHidden.Contains(s.Key)).Select(s =>
             new FocusStep { Key = s.Key, Target = s.Target, Ca = template.Custom ? s.Ca : ca });
 
     static readonly (string Name, string[] Keys)[] FocusTemplates =
@@ -518,6 +538,57 @@ public sealed partial class MainWindow
         return changed;
     }
 
+    /// <summary>Keys given only through free targets: hidden attributes, personality and position familiarity.</summary>
+    static bool IsFreeKey(string key) => DevHidden.Contains(key) || key.StartsWith("M:", StringComparison.Ordinal);
+
+    /// <summary>Moves the old injury-proneness fields into the free targets.</summary>
+    static bool MigrateTargets(FocusPlan plan)
+    {
+        if (plan.InjuryTarget <= 0) return false;
+        if (plan.Targets.All(t => t.Key != "A:InjuryProneness"))
+            plan.Targets.Add(new FocusTarget { Key = "A:InjuryProneness", Target = plan.InjuryTarget, Days = Math.Max(1, plan.InjuryDays), LastDate = plan.LastInjuryDate });
+        plan.InjuryTarget = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Moves each free target one point towards its value when its spacing in game days has passed. Hidden attributes,
+    /// personality and position familiarity are given without paying from the saved CA. Returns true when the plan changed.
+    /// </summary>
+    bool FocusTargets(PlayerRecord player, FocusPlan plan)
+    {
+        bool changed = MigrateTargets(plan);
+        if (plan.Targets.Count == 0 || backend.Session.ReadGameDate() is not { } today) return changed;
+        foreach (var target in plan.Targets)
+        {
+            int value = FocusValue(player, target.Key);
+            int goal = Math.Clamp(target.Target, 1, 20);
+            if (value == goal) continue;
+            if (DateOnly.TryParseExact(target.LastDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
+                && today.DayNumber - last.DayNumber < Math.Max(1, target.Days)) continue;
+            int next = value < goal ? value + 1 : value - 1;
+            FocusWrite(player, target.Key, next);
+            target.LastDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            plan.LastGiven = $"{FocusName(target.Key)} → {next}";
+            FocusSay($"Kariyer planı: {player.DisplayName} {FocusName(target.Key)} {value} → {next}" + (next == goal ? " (hedefe ulaştı)" : ""));
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>Keeps about one snapshot of the player's values per game week (the last 20) for the development report.</summary>
+    static bool FocusSnapshot(PlayerRecord player, FocusPlan plan, DateOnly today)
+    {
+        if (plan.Snapshots.Count > 0 && plan.Snapshots[^1].Split('|')[0] is var lastText
+            && DateOnly.TryParseExact(lastText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
+            && today.DayNumber - last.DayNumber < 7) return false;
+        var values = FocusStats.Where(x => !x.Key.StartsWith("T:", StringComparison.Ordinal))
+            .Select(x => $"{x.Key}={FocusValue(player, x.Key)}");
+        plan.Snapshots.Add(today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + string.Join(";", values));
+        if (plan.Snapshots.Count > 20) plan.Snapshots.RemoveRange(0, plan.Snapshots.Count - 20);
+        return true;
+    }
+
     bool FocusProcess(int id, ulong address)
     {
         var session = backend.Session;
@@ -574,6 +645,11 @@ public sealed partial class MainWindow
         }
         if (plan.Done >= plan.Steps.Count && plan.Steps.Count > 0) note = "Plan tamamlandı";
         changed |= FocusTrait(now, plan);
+        if (session.Players.Reload(address) is { } latest && latest.Id == id)
+        {
+            changed |= FocusTargets(latest, plan);
+            if (session.ReadGameDate() is { } snapDay) changed |= FocusSnapshot(latest, plan, snapDay);
+        }
         if (note != plan.Note)
         {
             if (note == "Plan tamamlandı" || note.StartsWith("Koruma", StringComparison.Ordinal))
@@ -628,7 +704,8 @@ public sealed partial class MainWindow
         var now = session.Players.Reload(player.Address);
         if (now is null || now.Id != id) throw new InvalidOperationException("Oyuncu okunamadı. Oyuncuyu yeniden aç.");
         var plan = PlanOf(id, now.DisplayName);
-        if (plan.Steps.Count == 0) throw new InvalidOperationException($"{now.DisplayName}: önce plana adım ekle.");
+        MigrateTargets(plan);
+        if (plan.Steps.Count == 0 && plan.Targets.Count == 0) throw new InvalidOperationException($"{now.DisplayName}: önce plana adım ya da hedef ekle.");
         await FocusApplySpeedAsync(now, plan);
         // 0 means a new plan; otherwise CA gained while the editor was closed still counts.
         if (plan.HighestCa == 0) plan.HighestCa = now.CurrentAbility;
@@ -735,7 +812,7 @@ public sealed partial class MainWindow
         var templates = AllTemplates();
         var mode = new ComboBox
         {
-            ItemsSource = new[] { "Şablon", "Hedefli adımlar (özellik → hedef)", "Her oyuncunun en iyi rolüne göre" },
+            ItemsSource = new[] { "Şablon", "Hedefli adımlar (özellik → hedef)", "Her oyuncunun en iyi rolüne göre", "Meta planı (her oyuncunun mevkisine göre)" },
             SelectedIndex = 1, Width = 300,
         };
         var template = new ComboBox { ItemsSource = templates, SelectedIndex = 0, Width = 260 };
@@ -748,7 +825,7 @@ public sealed partial class MainWindow
         // Targeted steps: the same as "Plana adım ekle" in the Development Center, queued once and given to every selected player.
         var stat = new ComboBox
         {
-            ItemsSource = FocusStats.Where(x => !x.Key.StartsWith("T:", StringComparison.Ordinal)).Select(x => new FocusChoice(x.Key, x.Name)).ToList(),
+            ItemsSource = FocusStats.Where(x => !x.Key.StartsWith("T:", StringComparison.Ordinal) && !DevHidden.Contains(x.Key)).Select(x => new FocusChoice(x.Key, x.Name)).ToList(),
             SelectedIndex = 0, Width = 220, MaxDropDownHeight = 420,
         };
         var target = new TextBox { Watermark = "+1", Width = 60 };
@@ -794,6 +871,7 @@ public sealed partial class MainWindow
         var clear = FocusButton("Listeyi temizle", () => { queued.Clear(); FillQueue(); });
 
         var budget = new TextBox { Watermark = "boş = PA'ya kadar", Width = 140 };
+        var metaTarget = new TextBox { Text = "20", Width = 60 };
 
         var templatePanel = new StackPanel { Spacing = 8 };
         templatePanel.Children.Add(FocusRow(FocusLabel("Şablon"), template, FocusLabel("Tur"), rounds));
@@ -805,8 +883,12 @@ public sealed partial class MainWindow
         var rolePanel = new StackPanel { Spacing = 8 };
         rolePanel.Children.Add(FocusRow(FocusLabel("CA bütçesi"), budget));
         rolePanel.Children.Add(FocusLabel("Her oyuncu için en iyi 'topa sahipken' rolü bulunur ve Gelişim Merkezi'ndeki 'Bu role göre plan oluştur' ile aynı plan kurulur."));
+        var metaPanel = new StackPanel { Spacing = 8 };
+        metaPanel.Children.Add(FocusRow(FocusLabel("Meta özellik hedefi"), metaTarget));
+        metaPanel.Children.Add(FocusLabel("Her oyuncunun en iyi mevkisinin meta özellikleri hedefe kadar birer adım olarak eklenir (Gelişim Merkezi'ndeki 'Meta planı ekle' ile aynı)."));
         void ShowMode()
         {
+            metaPanel.IsVisible = mode.SelectedIndex == 3;
             templatePanel.IsVisible = mode.SelectedIndex == 0;
             targetPanel.IsVisible = mode.SelectedIndex == 1;
             rolePanel.IsVisible = mode.SelectedIndex == 2;
@@ -820,6 +902,8 @@ public sealed partial class MainWindow
             int times = 1;
             if (mode.SelectedIndex == 0 && (!int.TryParse(rounds.Text, out times) || times < 1 || times > 10)) { FocusSay("Tur 1 ile 10 arasında olmalı."); return; }
             if (mode.SelectedIndex == 1 && queued.Count == 0) { FocusSay("Önce listeye en az bir adım ekle."); return; }
+            int metaGoal = 20;
+            if (mode.SelectedIndex == 3 && (!int.TryParse((metaTarget.Text ?? "").Trim(), out metaGoal) || metaGoal < 1 || metaGoal > 20)) { FocusSay("Meta hedefi 1 ile 20 arasında olmalı."); return; }
             double? roleBudget = null;
             if (mode.SelectedIndex == 2 && !string.IsNullOrWhiteSpace(budget.Text))
             {
@@ -849,6 +933,13 @@ public sealed partial class MainWindow
                     else if (mode.SelectedIndex == 1)
                         steps = queued.Where(st => st.Target == 0 || FocusValue(player, st.Key) < st.Target)
                             .Select(st => new FocusStep { Key = st.Key, Ca = cost, Target = st.Target }).ToList();
+                    else if (mode.SelectedIndex == 3)
+                    {
+                        var projected = Project(player, plan.Steps, plan.Done).Values;
+                        steps = MetaAttributes(player).Select(a => "A:" + a)
+                            .Where(k => (projected.TryGetValue(k, out int pv) ? pv : FocusValue(player, k)) < metaGoal)
+                            .Select(k => new FocusStep { Key = k, Target = metaGoal }).ToList();
+                    }
                     else
                     {
                         var role = RoleChoicesFor(player).FirstOrDefault(c => c.Role.Phase == PossessionPhase.InPossession);
@@ -875,6 +966,7 @@ public sealed partial class MainWindow
         content.Children.Add(templatePanel);
         content.Children.Add(targetPanel);
         content.Children.Add(rolePanel);
+        content.Children.Add(metaPanel);
         content.Children.Add(FocusRow(FocusLabel("CA"), ca, FocusLabel("Hız"), speed));
         content.Children.Add(replace);
         content.Children.Add(apply);

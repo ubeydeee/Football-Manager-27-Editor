@@ -92,4 +92,86 @@ public class TrainingBridgeTests
         Assert.Equal("Geniş Alan", block["Hücum Genişliği"]);
         Assert.Equal("Top Oyun İçinde Kalsın", block["Duran Top Kazanmaya Çalış"]);
     }
+
+    [Fact]
+    public void Reads_the_tactic_the_plugin_wrote_with_both_blocks()
+    {
+        var bridge = NewBridge(out string dir);
+        try
+        {
+            Directory.CreateDirectory(bridge.DataDirectory);
+            // taktik.txt as the plugin wrote it on Game Pass 27.1.1, 30-11-2026 22:55, after the assistant had set three cards.
+            // Its per-card lines are the plugin's wrong line-up ("Top Oyun İçinde Kalsın" for twelve cards).
+            File.WriteAllLines(Path.Combine(bridge.DataDirectory, "taktik.txt"),
+            [
+                "# 2026-11-30 22:55:34",
+                "Pas Anlayışı\tTop Oyun İçinde Kalsın",
+                "Tempo\tTop Oyun İçinde Kalsın",
+                "Hücum Genişliği\tTop Oyun İçinde Kalsın",
+                "Hücum Geçişi\tTop Oyun İçinde Kalsın",
+                "Maç İçindeki Serbestlik\tTop Oyun İçinde Kalsın",
+                "Zaman Geçirme\tTop Oyun İçinde Kalsın",
+                "Duran Top Kazanmaya Çalış\tTop Oyun İçinde Kalsın",
+                "Sabır\tTop Oyun İçinde Kalsın",
+                "Uzaktan Şutlar\tTop Oyun İçinde Kalsın",
+                "Orta Açış Şekli\tTop Oyun İçinde Kalsın",
+                "Dripling\tTop Oyun İçinde Kalsın",
+                "Destek Koşuları\tTop Oyun İçinde Kalsın",
+                "Oynanacak Bölge\tSağ",
+                "Pas Karşılama\tKoşu Yoluna Pas Yap",
+                "Oyun Kurulumu Stratejisi\tKoşu Yoluna Pas Yap",
+                "Aut Atışları\tKoşu Yoluna Pas Yap",
+                "Kalecinin Topu Oyuna Sokması (Hız)\tTopu Hızlıca Çıkar",
+                "Kalecinin Topu Oyuna Sokması\tStoperler",
+                "#IPSEQ\tDengeli|Kısa|Her İki Kanat|Teşvik et|Standart|Cesaretlendir|Dengeli|Dikine Uzun Paslı|Yüksek|Geniş Alan|Kontratak|Daha Yaratıcı|Daha Seyrek|Top Oyun İçinde Kalsın|@Pas Anlayışı|@Tempo|@Hücum Genişliği|@Hücum Geçişi|@Maç İçindeki Serbestlik|@Zaman Geçirme|@Duran Top Kazanmaya Çalış|@Sabır|@Uzaktan Şutlar|@Orta Açış Şekli|@Dripling|@Destek Koşuları|Sağ|@Oynanacak Bölge|Koşu Yoluna Pas Yap|@Pas Karşılama|@Oyun Kurulumu Stratejisi|@Aut Atışları|Topu Hızlıca Çıkar|@Kalecinin Topu Oyuna Sokması (Hız)|Stoperler|@Kalecinin Topu Oyuna Sokması",
+                "#OOP\tDengeli|Dengeli|Evet|Orta Bölgede Pres|Geride|Dengeli|Çok Şiddetli|Standart|Standart",
+            ]);
+            var (at, v) = bridge.ReadTactic();
+            Assert.Equal(new DateTime(2026, 11, 30, 22, 55, 34), at);
+            // The game's Team Instructions overview at that moment (owner's screenshots, both tabs).
+            var game = new Dictionary<string, string>
+            {
+                ["Pas Anlayışı"] = "Dikine Uzun Paslı", ["Tempo"] = "Yüksek", ["Hücum Genişliği"] = "Geniş Alan", ["Hücum Geçişi"] = "Kontratak",
+                ["Maç İçindeki Serbestlik"] = "Daha Yaratıcı", ["Zaman Geçirme"] = "Daha Seyrek", ["Duran Top Kazanmaya Çalış"] = "Top Oyun İçinde Kalsın",
+                ["Sabır"] = "Standart", ["Uzaktan Şutlar"] = "Cesaretlendir", ["Dripling"] = "Teşvik et", ["Destek Koşuları"] = "Her İki Kanat",
+                ["Oynanacak Bölge"] = "Sağ", ["Pas Karşılama"] = "Koşu Yoluna Pas Yap", ["Aut Atışları"] = "Kısa",
+                ["Kalecinin Topu Oyuna Sokması (Hız)"] = "Topu Hızlıca Çıkar", ["Kalecinin Topu Oyuna Sokması"] = "Stoperler",
+                ["Baskı Hattı"] = "Orta Bölgede Pres", ["Savunma Hattı"] = "Geride", ["Savunma Hattı Hareketliliği"] = "Dengeli",
+                ["Pres Şiddeti"] = "Çok Şiddetli", ["Savunma Geçişi"] = "Standart", ["Topa Müdahale Ederken"] = "Standart",
+                ["Kaleci Top Dağıtımı - Kısa"] = "Evet", ["Pres Odağı"] = "Dengeli", ["Rakibe Orta Fırsatı"] = "Dengeli",
+            };
+            foreach (var (card, value) in game) Assert.True(v.TryGetValue(card, out var got) && got == value, $"{card}: game {value}, read {v.GetValueOrDefault(card)}");
+            // Orta Açış Şekli and Oyun Kurulumu Stratejisi were both "Dengeli" in the game; the two "Dengeli" labels could be
+            // several cards', so they stay unknown instead of guessed.
+            Assert.False(v.ContainsKey("Orta Açış Şekli"));
+            Assert.False(v.ContainsKey("Oyun Kurulumu Stratejisi"));
+            Assert.Equal(game.Count, v.Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void A_partial_out_of_possession_refresh_changes_only_cards_it_names_unambiguously()
+    {
+        var bridge = NewBridge(out string dir);
+        try
+        {
+            Directory.CreateDirectory(bridge.DataDirectory);
+            // The full overview as the game sent it on 30-11-2026 22:55, then a refresh of one row. On 23:34 the game sent such
+            // a one-label block ("Orta Bölgede Pres") and the plugin let it replace the full one, so eight cards went unread.
+            File.WriteAllLines(Path.Combine(bridge.DataDirectory, "taktik.txt"),
+            [
+                "# 2026-11-30 23:40:00",
+                "#OOP\tDengeli|Dengeli|Evet|Orta Bölgede Pres|Geride|Dengeli|Çok Şiddetli|Standart|Standart",
+                "#OOPPART\tÖnde Pres|Standart",
+            ]);
+            var (_, v) = bridge.ReadTactic();
+            Assert.Equal("Önde Pres", v["Baskı Hattı"]);          // only Baskı Hattı has that option
+            Assert.Equal("Geride", v["Savunma Hattı"]);           // from the full overview
+            Assert.Equal("Evet", v["Kaleci Top Dağıtımı - Kısa"]);
+            Assert.Equal("Standart", v["Savunma Geçişi"]);        // "Standart" fits several cards, so the refresh does not move it
+            Assert.Equal(9, v.Count);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

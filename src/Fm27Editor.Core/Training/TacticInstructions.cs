@@ -96,29 +96,63 @@ public static class TacticInstructions
 
     /// <summary>Lines up the in-possession labels and card icons (marked with '@' and the card name) in the order the game
     /// sent them. Each run of icons takes, from the labels before it, the run of labels where most are options of their
-    /// card (the latest such run on a tie); only labels that are options of their card are kept.</summary>
+    /// card (the latest such run on a tie). The game sometimes sends some labels out of card order; a label left over that
+    /// is an option of exactly one card still without a value can only be that card's, so it is given to it (unless that
+    /// card would get two different labels this way). Other cards stay unknown.</summary>
     public static Dictionary<string, string> AlignInPossession(IReadOnlyList<string> tokens)
     {
         var result = new Dictionary<string, string>();
         var labels = new List<string>();
+        var leftover = new List<string>();
+        var seen = new List<string>();
         for (int i = 0; i < tokens.Count;)
         {
             if (!tokens[i].StartsWith('@')) { labels.Add(tokens[i]); i++; continue; }
             var run = new List<string>();
             while (i < tokens.Count && tokens[i].StartsWith('@')) { run.Add(tokens[i][1..]); i++; }
-            var window = labels.Skip(Math.Max(0, labels.Count - 30)).ToList();
+            seen.AddRange(run);
+            int skip = Math.Max(0, labels.Count - 30);
+            leftover.AddRange(labels.Take(skip));
+            var window = labels.Skip(skip).ToList();
             Dictionary<string, string> best = new();
+            int bestStart = -1;
             for (int start = 0; start + 1 <= window.Count; start++)
             {
                 var got = new Dictionary<string, string>();
                 for (int k = 0; k < run.Count && start + k < window.Count; k++)
                     if (Find(run[k], window[start + k]) is not null) got[run[k]] = window[start + k];
-                if (got.Count >= best.Count && got.Count > 0) best = got;
+                if (got.Count >= best.Count && got.Count > 0) { best = got; bestStart = start; }
             }
             foreach (var kv in best) result[kv.Key] = kv.Value;
+            for (int k = 0; k < window.Count; k++)
+            {
+                int r = k - bestStart;
+                bool taken = bestStart >= 0 && r >= 0 && r < run.Count && best.TryGetValue(run[r], out var v) && v == window[k];
+                if (!taken) leftover.Add(window[k]);
+            }
             labels.Clear();
         }
+        leftover.AddRange(labels);
+        var open = seen.Where(c => !result.ContainsKey(c)).Distinct().ToList();
+        var candidates = new Dictionary<string, HashSet<string>>();
+        foreach (var label in leftover)
+        {
+            var owners = open.Where(c => IsOption(c, label)).ToList();
+            if (owners.Count != 1) continue;
+            var option = OptionOf(owners[0], label)!;
+            if (!candidates.TryGetValue(owners[0], out var set)) candidates[owners[0]] = set = [];
+            set.Add(option);
+        }
+        foreach (var (card, set) in candidates)
+            if (set.Count == 1) result[card] = set.First();
         return result;
+    }
+
+    /// <summary>The card's option spelled as the game shows it, for a value equal to it after case folding; null otherwise.</summary>
+    public static string? OptionOf(string name, string value)
+    {
+        var card = All.FirstOrDefault(x => x.Name == name);
+        return card.Options?.FirstOrDefault(o => Norm(o) == Norm(value));
     }
 
     /// <summary>Whether the value is one of the card's options (exactly, after case folding).</summary>

@@ -390,6 +390,10 @@ public sealed partial class MainWindow
         ToolTip.SetTip(sales, "Oyuncularını oyundaki değerleriyle uygun alıcılara sat");
         sales.Click += (_, _) => ShowSalesCenter();
         right.Children.Add(sales);
+        var staffCenter = new Button { Content = "Personel Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
+        ToolTip.SetTip(staffCenter, "Teknik heyeti toplu kov, görev başına kadro belirle ve en iyi işsiz personeli al");
+        staffCenter.Click += (_, _) => ShowStaffCenter();
+        right.Children.Add(staffCenter);
         var loans = new Button { Content = "Kiralama Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
         ToolTip.SetTip(loans, "Oyuncularını ilk 11 oynayacakları, tesisi iyi kulüplere kirala");
         loans.Click += (_, _) => ShowLoanCenter();
