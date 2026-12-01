@@ -51,6 +51,46 @@ public sealed partial class MainWindow
         return similar.Count < 5 ? (null, similar.Count) : (similar[similar.Count / 2], similar.Count);
     }
 
+    /// <summary>The player's attributes, hidden attributes and personality as the editor reads them, in the
+    /// Development Center's columns, read-only; CA and PA on top.</summary>
+    static Control SaleAttributes(PlayerRecord p)
+    {
+        Control Column(string title, IEnumerable<string> keys)
+        {
+            var column = new StackPanel { Spacing = 1, Margin = new Thickness(0, 0, 14, 0) };
+            column.Children.Add(DevText(title, 12, DevPurple, true));
+            foreach (var key in keys)
+            {
+                int value = FocusValue(p, key);
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), MinHeight = 19 };
+                var label = DevText(FocusName(key).Replace("Gizli: ", "").Replace("Karakter: ", "").Replace("Kaleci: ", ""), 12.5, UiKit.TextSecondary);
+                label.TextWrapping = TextWrapping.NoWrap;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                var number = DevText(value.ToString(), 13, DevValueColor(value), true);
+                number.Margin = new Thickness(6, 0, 0, 0);
+                Grid.SetColumn(number, 1);
+                row.Children.Add(label);
+                row.Children.Add(number);
+                column.Children.Add(row);
+            }
+            return column;
+        }
+        bool keeper = p.Position(PlayerPosition.Goalkeeper) >= 15;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), Margin = new Thickness(0, 4, 0, 4) };
+        var columns = new[]
+        {
+            Column(keeper ? "Kalecilik" : "Teknik", (keeper ? DevGoalkeeping : DevTechnical).Select(k => "A:" + k)),
+            Column("Zihinsel", DevMental.Select(k => "A:" + k)),
+            Column("Fiziksel", DevPhysical.Select(k => "A:" + k)),
+            Column("Gizli ve karakter", DevHidden),
+        };
+        for (int i = 0; i < columns.Length; i++) { Grid.SetColumn(columns[i], i); grid.Children.Add(columns[i]); }
+        var box = new StackPanel { Spacing = 4 };
+        box.Children.Add(DevText($"CA {p.CurrentAbility}  ·  PA {p.PotentialAbility}", 16, UiKit.TextPrimary, true));
+        box.Children.Add(grid);
+        return box;
+    }
+
     void ShowSalesCenter()
     {
         if (backend.Data is not { } data) { FocusSay("Önce Load Game ile kariyeri yükle."); return; }
@@ -174,6 +214,7 @@ public sealed partial class MainWindow
             var otherSearch = new TextBox { Watermark = "Takas edilecek oyuncuyu ara (başka kulüpten)…" };
             var otherList = new ListBox { Height = 300, Background = UiKit.SurfaceAlt };
             var summary = DevText("Takas edeceğin oyuncuyu ara ve seç.", 13, UiKit.TextPrimary, true);
+            var otherAttributes = new ContentControl();
             summary.TextWrapping = TextWrapping.Wrap;
             List<PlayerRecord> others = [];
 
@@ -191,6 +232,7 @@ public sealed partial class MainWindow
             otherList.SelectionChanged += (_, _) =>
             {
                 if (Other() is not { } o) return;
+                otherAttributes.Content = SaleAttributes(session.Players.Reload(o.Address) is { } now && now.Id == o.Id ? now : o);
                 var (theirValue, theirSource) = SaleValue(o, allPlayers);
                 if (ourValue is not { } a || theirValue is not { } b) { summary.Text = "İki oyuncudan birinin değeri bilinmiyor; bu takas yapılamaz."; summary.Foreground = DevAmber; return; }
                 long diff = a - b;
@@ -261,6 +303,7 @@ public sealed partial class MainWindow
             detail.Children.Add(otherSearch);
             detail.Children.Add(otherList);
             detail.Children.Add(summary);
+            detail.Children.Add(otherAttributes);
             detail.Children.Add(confirm);
             detail.Children.Add(DevText("Takas iki transfer olarak yazılır: senin oyuncun güncel değerine satılır, karşı oyuncu güncel değerine alınır; aradaki fark kasana girer ya da çıkar. Kiralıktaki oyuncular takas edilemez.", 11.5, UiKit.TextMuted));
         }
@@ -276,6 +319,7 @@ public sealed partial class MainWindow
             var (value, source) = SaleValue(p, allPlayers);
             detail.Children.Add(DevText(value is { } v ? $"Güncel değeri: {SaleMoney(v)}" : "Güncel değeri: bilinmiyor", 18, DevGreen, true));
             detail.Children.Add(DevText(source, 12, UiKit.TextMuted));
+            detail.Children.Add(SaleAttributes(session.Players.Reload(p.Address) is { } now && now.Id == p.Id ? now : p));
             var fee = new NumericUpDown
             {
                 Minimum = 0, Maximum = 2_000_000_000, Value = value ?? 0, Increment = 100_000, FormatString = "N0",
