@@ -130,12 +130,13 @@ public sealed partial class MainWindow
             hire.IsEnabled = club is not null && (!Youth() || youth is not null);
         }
 
-        async Task Reload()
+        // keepStatus: a reload after an action leaves that action's result line in place.
+        async Task Reload(bool keepStatus = false)
         {
-            status.Text = "Personel okunuyor…";
+            if (!keepStatus) status.Text = "Personel okunuyor…";
             try { allStaff = await Task.Run(() => session.Staff.LoadAll()); }
             catch (Exception ex) { status.Text = $"Personel okunamadı: {UserMessage.For(ex)}"; return; }
-            status.Text = club is null ? "Kulüp okunuyor…" : "";
+            if (!keepStatus) status.Text = club is null ? "Kulüp okunuyor…" : "";
             Refresh();
         }
 
@@ -168,7 +169,8 @@ public sealed partial class MainWindow
             teamBox.IsEnabled = false;
             await Reload();
             var ours = Ours(today);
-            var free = allStaff.Where(s => s.Club is null && s.JobCode is null && !s.Kind.Manager && s.Id > 0
+            // Anyone without a club; the signing itself refuses people it cannot take, and the reason is shown.
+            var free = allStaff.Where(s => s.Club is null && !s.Kind.Manager && s.Id > 0
                                            && (s.DateOfBirth is not { } b || today.Year - b.Year <= 72)).ToList();
             var used = new HashSet<ulong>();
             var service = new FreeStaffSigning(session.Memory, session.Profile, session.ModuleBase);
@@ -181,9 +183,13 @@ public sealed partial class MainWindow
                     int want = (int)(counts[job].Value ?? 0) - (onlyMissing.IsChecked == true ? ours.Count(x => x.Staff.JobCode == job) : 0);
                     if (want <= 0) continue;
                     var picks = new List<string>();
+                    int tried = 0;
+                    string? reason = null;
                     foreach (var s in free.Where(s => !used.Contains(s.Address)).OrderByDescending(s => StaffRoleScore.Score(job, s)).ThenByDescending(s => s.CurrentAbility))
                     {
-                        if (picks.Count >= want) break;
+                        // Stop after 25 refusals in a row for one role: the same reason will not change down the list.
+                        if (picks.Count >= want || tried - picks.Count >= 25) break;
+                        tried++;
                         used.Add(s.Address);
                         int wage = StaffCenterWage(s);
                         try
@@ -194,14 +200,15 @@ public sealed partial class MainWindow
                             picks.Add($"{s.DisplayName} ({StaffRoleScore.Score(job, s):0.#}, £{wage:N0}/hf)");
                             signed++;
                         }
-                        catch (Exception ex) { failed.Add($"{s.DisplayName}: {UserMessage.For(ex)}"); }
+                        catch (Exception ex) { reason ??= UserMessage.For(ex); failed.Add($"{s.DisplayName}: {UserMessage.For(ex)}"); }
                     }
-                    var line = DevText($"{name}: " + (picks.Count > 0 ? string.Join(", ", picks) : "uygun işsiz bulunamadı") + (picks.Count < want ? $" ({want - picks.Count} eksik)" : ""), 12.5, UiKit.TextSecondary);
+                    var line = DevText($"{name}: " + (picks.Count > 0 ? string.Join(", ", picks) : tried == 0 ? "kulüpsüz personel bulunamadı" : "alınamadı")
+                        + (reason is not null ? $" — {tried - picks.Count} kişi alınamadı: {reason}" : "") + (picks.Count < want ? $" ({want - picks.Count} eksik)" : ""), 12.5, UiKit.TextSecondary);
                     line.TextWrapping = TextWrapping.Wrap;
                     result.Children.Add(line);
                 }
-            status.Text = $"{signed} personel " + (Youth() ? "U19 takımına" : "kulübe") + $" alındı ve görevine atandı." + (failed.Count > 0 ? $" {failed.Count} kişi alınamadı ({string.Join("; ", failed.Take(3))})." : "") + " Continue in FM to see updates.";
-            await Reload();
+            status.Text = $"{signed} personel " + (Youth() ? "U19 takımına" : "kulübe") + $" alındı ve görevine atandı ({free.Count} kulüpsüz aday)." + (failed.Count > 0 ? $" {failed.Count} kişi alınamadı ({string.Join("; ", failed.Take(3))})." : "") + " Continue in FM to see updates.";
+            await Reload(keepStatus: true);
             teamBox.IsEnabled = true;
         };
 
