@@ -72,14 +72,14 @@ public sealed partial class MainWindow
 
         var counts = new Dictionary<byte, NumericUpDown>();
         var haveLabels = new Dictionary<byte, TextBlock>();
-        var quota = new Grid { ColumnDefinitions = new ColumnDefinitions("200,90,*"), Margin = new Thickness(0, 4) };
+        var quota = new Grid { ColumnDefinitions = new ColumnDefinitions("280,80,*"), Margin = new Thickness(0, 4) };
         int row = 0;
         foreach (var (job, name, _, _) in StaffCenterJobs)
         {
             quota.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             var label = DevText(name, 13, UiKit.TextPrimary);
             label.VerticalAlignment = VerticalAlignment.Center;
-            var box = new NumericUpDown { Minimum = 0, Maximum = 30, Increment = 1, FormatString = "0", Width = 80, Margin = new Thickness(0, 2) };
+            var box = new NumericUpDown { Minimum = 0, Maximum = 30, Increment = 1, FormatString = "0", ClipValueToMinMax = true, ShowButtonSpinner = false, AllowSpin = true, Width = 64, MinWidth = 64, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2) };
             box.ValueChanged += (_, _) => { if (loadingCounts) return; store.StaffQuota[Key(job)] = (int)(box.Value ?? 0); SaveFocus(); };
             var have = DevText("", 12, UiKit.TextMuted);
             have.VerticalAlignment = VerticalAlignment.Center;
@@ -108,14 +108,14 @@ public sealed partial class MainWindow
         fill.IsEnabled = false;
         var slotBoxes = new Dictionary<string, NumericUpDown>();
         var slotHave = new Dictionary<string, TextBlock>();
-        var slots = new Grid { ColumnDefinitions = new ColumnDefinitions("200,90,*"), Margin = new Thickness(0, 4) };
+        var slots = new Grid { ColumnDefinitions = new ColumnDefinitions("280,80,*"), Margin = new Thickness(0, 4) };
         int slotRow = 0;
         foreach (var (slotName, _, _, key) in StaffCenterSlots)
         {
             slots.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             var label = DevText(slotName, 13, UiKit.TextPrimary);
             label.VerticalAlignment = VerticalAlignment.Center;
-            var box = new NumericUpDown { Minimum = 0, Maximum = 40, Increment = 1, FormatString = "0", Width = 80, Margin = new Thickness(0, 2) };
+            var box = new NumericUpDown { Minimum = 0, Maximum = 40, Increment = 1, FormatString = "0", ClipValueToMinMax = true, ShowButtonSpinner = false, AllowSpin = true, Width = 64, MinWidth = 64, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2) };
             box.ValueChanged += (_, _) => { if (loadingCounts) return; store.StaffQuota[(Youth() ? StaffCenterYouthKey : 0) + key] = (int)(box.Value ?? 0); SaveFocus(); };
             var have = DevText("", 12, UiKit.TextMuted);
             have.VerticalAlignment = VerticalAlignment.Center;
