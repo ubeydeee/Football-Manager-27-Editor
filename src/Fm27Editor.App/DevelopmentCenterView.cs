@@ -503,6 +503,11 @@ public sealed partial class MainWindow
         int? roleFilledFor = null;
         var rounds = new TextBox { Text = "2", Width = 56 };
         ToolTip.SetTip(rounds, "Şablondaki özellikler sırayla kaç tur eklensin.");
+        var metaGoal = new TextBox { Text = "20", Width = 56 };
+        ToolTip.SetTip(metaGoal, "Meta özellikler bu değere kadar yükseltilir (1-20). Rol planındaki özellik başına sınır burada yok.");
+        var metaFirst = new CheckBox { Content = "Planın sırasında öne al", IsChecked = true };
+        var metaText = DevText("", 12.5, UiKit.TextSecondary);
+        metaText.TextWrapping = TextWrapping.Wrap;
 
         // Özellik tablosu
         var attributeGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), Margin = new Thickness(0, 2) };
@@ -836,11 +841,6 @@ public sealed partial class MainWindow
             ReloadTemplates(null);
         });
         // ---------- Meta gelişim ----------
-        var metaGoal = new TextBox { Text = "20", Width = 56 };
-        ToolTip.SetTip(metaGoal, "Meta özellikler bu değere kadar yükseltilir (1-20). Rol planındaki özellik başına sınır burada yok.");
-        var metaFirst = new CheckBox { Content = "Planın sırasında öne al", IsChecked = true };
-        var metaText = DevText("", 12.5, UiKit.TextSecondary);
-        metaText.TextWrapping = TextWrapping.Wrap;
         List<FocusStep> MetaSteps(PlayerRecord p, int goal) =>
             MetaAttributes(p).Select(a => "A:" + a)
                 .Where(k => (planValues.TryGetValue(k, out int planned) ? planned : FocusValue(p, k)) < goal)
