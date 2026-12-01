@@ -855,8 +855,7 @@ public sealed partial class MainWindow
             var est = EstimateSteps(p, steps, 0, new Dictionary<string, int>(planValues));
             double cost = est.Sum(e => e.Cost);
             double free = planLeft - planNeed - cost;
-            metaText.Text = "Bu mevkinin meta özellikleri: " + string.Join(" · ", keys.Select(k => $"{FocusName(k)} {FocusValue(p, k)}")) + "
-" +
+            metaText.Text = "Bu mevkinin meta özellikleri: " + string.Join(" · ", keys.Select(k => $"{FocusName(k)} {FocusValue(p, k)}")) + "\n" +
                 (steps.Count == 0 ? $"Hepsi zaten {goal} (ya da planda {goal}'ye çıkıyor)."
                     : $"{goal}'ye çıkarmak: {est.Sum(e => e.Points)} puan ≈ {cost:0.0} CA. " +
                       (free >= 0 ? $"PA'ya kalan CA'ya sığıyor (boşta ≈ {free:0.0})." : $"PA'ya kalan CA'yı {-free:0.0} aşıyor: PA'ya ulaşınca kalan puanlar verilmez."));
