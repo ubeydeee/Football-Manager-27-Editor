@@ -43,6 +43,10 @@ public sealed partial class MainWindow
         // Traits the user picked, given in this order once development is finished.
         public List<int> TraitQueue { get; set; } = [];
         public string LastTraitDate { get; set; } = "";
+        // Injury proneness is lowered one point every InjuryDays game days down to InjuryTarget (0 = off); no CA is spent.
+        public int InjuryTarget { get; set; }
+        public int InjuryDays { get; set; } = 30;
+        public string LastInjuryDate { get; set; } = "";
     }
 
     sealed class FocusCustomTemplate
@@ -518,6 +522,25 @@ public sealed partial class MainWindow
         return changed;
     }
 
+    /// <summary>
+    /// Lowers the hidden Injury Proneness by one point when the plan's spacing in game days has passed, until the plan's
+    /// target. Hidden attributes are not part of CA, so nothing is paid from the saved CA. Returns true when the plan changed.
+    /// </summary>
+    bool FocusInjury(PlayerRecord player, FocusPlan plan)
+    {
+        const string key = "A:InjuryProneness";
+        if (plan.InjuryTarget <= 0 || backend.Session.ReadGameDate() is not { } today) return false;
+        int value = FocusValue(player, key);
+        if (value <= plan.InjuryTarget) return false;
+        if (DateOnly.TryParseExact(plan.LastInjuryDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
+            && today.DayNumber - last.DayNumber < Math.Max(1, plan.InjuryDays)) return false;
+        FocusWrite(player, key, value - 1);
+        plan.LastInjuryDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        plan.LastGiven = $"{FocusName(key)} → {value - 1}";
+        FocusSay($"Kariyer planı: {player.DisplayName} sakatlık eğilimi {value} → {value - 1}" + (value - 1 <= plan.InjuryTarget ? " (hedefe ulaştı)" : ""));
+        return true;
+    }
+
     bool FocusProcess(int id, ulong address)
     {
         var session = backend.Session;
@@ -574,6 +597,7 @@ public sealed partial class MainWindow
         }
         if (plan.Done >= plan.Steps.Count && plan.Steps.Count > 0) note = "Plan tamamlandı";
         changed |= FocusTrait(now, plan);
+        if (session.Players.Reload(address) is { } latest && latest.Id == id) changed |= FocusInjury(latest, plan);
         if (note != plan.Note)
         {
             if (note == "Plan tamamlandı" || note.StartsWith("Koruma", StringComparison.Ordinal))
@@ -628,7 +652,7 @@ public sealed partial class MainWindow
         var now = session.Players.Reload(player.Address);
         if (now is null || now.Id != id) throw new InvalidOperationException("Oyuncu okunamadı. Oyuncuyu yeniden aç.");
         var plan = PlanOf(id, now.DisplayName);
-        if (plan.Steps.Count == 0) throw new InvalidOperationException($"{now.DisplayName}: önce plana adım ekle.");
+        if (plan.Steps.Count == 0 && plan.InjuryTarget <= 0) throw new InvalidOperationException($"{now.DisplayName}: önce plana adım ekle.");
         await FocusApplySpeedAsync(now, plan);
         // 0 means a new plan; otherwise CA gained while the editor was closed still counts.
         if (plan.HighestCa == 0) plan.HighestCa = now.CurrentAbility;

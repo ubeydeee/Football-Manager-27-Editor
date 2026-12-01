@@ -90,7 +90,7 @@ public sealed partial class MainWindow
     static IBrush DevValueColor(int value) => value >= 16 ? DevGreen : value >= 11 ? UiKit.TextPrimary : value >= 6 ? DevAmber : UiKit.Brush("#EF4444");
 
     static string DevStatus(int id, FocusPlan? plan, bool running) =>
-        plan is null || plan.Steps.Count == 0 ? "" : running ? "ÇALIŞIYOR" : plan.Active ? "OTOMATİK" : "DURUYOR";
+        plan is null || plan.Steps.Count == 0 && plan.InjuryTarget <= 0 ? "" : running ? "ÇALIŞIYOR" : plan.Active ? "OTOMATİK" : "DURUYOR";
 
     static IBrush DevStatusColor(string status) => status switch { "ÇALIŞIYOR" => DevGreen, "OTOMATİK" => DevAmber, _ => DevGrey };
 
@@ -503,6 +503,12 @@ public sealed partial class MainWindow
         int? roleFilledFor = null;
         var rounds = new TextBox { Text = "2", Width = 56 };
         ToolTip.SetTip(rounds, "Şablondaki özellikler sırayla kaç tur eklensin.");
+        var injuryTarget = new TextBox { Watermark = "kapalı", Width = 64 };
+        ToolTip.SetTip(injuryTarget, "Sakatlık eğilimi bu değere kadar düşürülür (1-20). Boş: kapalı.");
+        var injuryDays = new TextBox { Text = "30", Width = 56 };
+        ToolTip.SetTip(injuryDays, "Kaç oyun gününde bir 1 puan düşsün.");
+        var injuryText = DevText("", 12.5, UiKit.TextSecondary);
+        injuryText.TextWrapping = TextWrapping.Wrap;
         var metaGoal = new TextBox { Text = "20", Width = 56 };
         ToolTip.SetTip(metaGoal, "Meta özellikler bu değere kadar yükseltilir (1-20). Rol planındaki özellik başına sınır burada yok.");
         var metaFirst = new CheckBox { Content = "Planın sırasında öne al", IsChecked = true };
@@ -686,6 +692,7 @@ public sealed partial class MainWindow
             }
             finishText.Text = FinishEstimate(plan, planNeed, planLeft);
             UpdateMeta();
+            UpdateInjury(p, plan);
             chartHost.Content = HistoryChart(plan);
             UpdateProjection();
         }
@@ -873,6 +880,30 @@ public sealed partial class MainWindow
             FocusSay($"Meta planı: {added.Count} özellik {goal}'ye kadar plana eklendi.");
         });
         makeMetaPlan.Classes.Add("accent");
+
+        // ---------- Sakatlık eğilimi ----------
+        void UpdateInjury(PlayerRecord p, FocusPlan plan)
+        {
+            int value = FocusValue(p, "A:InjuryProneness");
+            if (!injuryTarget.IsFocused) injuryTarget.Text = plan.InjuryTarget > 0 ? plan.InjuryTarget.ToString(CultureInfo.InvariantCulture) : "";
+            if (!injuryDays.IsFocused) injuryDays.Text = Math.Max(1, plan.InjuryDays).ToString(CultureInfo.InvariantCulture);
+            injuryText.Text = $"Şu anki sakatlık eğilimi: {value}. " + (plan.InjuryTarget <= 0 ? "Hedef yok."
+                : value <= plan.InjuryTarget ? $"Hedef {plan.InjuryTarget}: ulaşıldı."
+                : $"Hedef {plan.InjuryTarget}: {plan.InjuryDays} günde bir 1 puan, yaklaşık {(value - plan.InjuryTarget) * Math.Max(1, plan.InjuryDays)} oyun günü." +
+                  (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas."));
+        }
+        var saveInjury = FocusButton("Hedefi kaydet", () =>
+        {
+            if (Plan() is not { } plan || selected is null) return;
+            string t = (injuryTarget.Text ?? "").Trim();
+            int target = 0;
+            if (t.Length > 0 && (!int.TryParse(t, out target) || target < 1 || target > 20)) { FocusSay("Hedef 1 ile 20 arasında olmalı ya da boş kalmalı."); return; }
+            if (!int.TryParse((injuryDays.Text ?? "").Trim(), out int days) || days < 1 || days > 365) { FocusSay("Gün aralığı 1 ile 365 arasında olmalı."); return; }
+            plan.InjuryTarget = target;
+            plan.InjuryDays = days;
+            Changed();
+            FocusSay(target == 0 ? "Sakatlık eğilimi hedefi kapatıldı." : $"Sakatlık eğilimi {days} günde bir 1 puan düşerek {target}'e inecek.");
+        });
 
         var makeRolePlan = FocusButton("Bu role göre plan oluştur", () =>
         {
@@ -1089,6 +1120,11 @@ public sealed partial class MainWindow
         metaBody.Children.Add(FocusRow(FocusLabel("Hedef"), metaGoal, metaFirst, makeMetaPlan));
         metaBody.Children.Add(DevText("Her meta özellik hedefe kadar tek adım olarak eklenir; özellik başına +4 gibi bir sınır yoktur, Güç de 20'ye kadar gider. Puanlar diğer adımlar gibi oyuncunun kazandığı CA'yla verilir; PA'ya ulaşınca durur. Liste FM24'e kadarki topluluk testlerine dayanır, FM27'de henüz ölçülmedi.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Meta gelişim", metaBody));
+        var injuryBody = new StackPanel { Spacing = 8 };
+        injuryBody.Children.Add(injuryText);
+        injuryBody.Children.Add(FocusRow(FocusLabel("Hedef"), injuryTarget, FocusLabel("kaç günde bir"), injuryDays, saveInjury));
+        injuryBody.Children.Add(DevText("Gizli özellik olduğu için CA'yı etkilemez ve plandaki CA'dan harcamaz; diğer adımları beklemeden kendi takviminde düşer. Plan çalışırken (Başlat) uygulanır.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Sakatlık eğilimi (düşür)", injuryBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
