@@ -102,11 +102,11 @@ public sealed partial class MainWindow
             var list = new List<(StaffRecord, Fm27Editor.Core.Players.OfferContract?)>();
             if (Youth() && youth is null) return list;
             bool InTeam(StaffRecord s) => Youth() ? s.TeamAddress == youth!.Address : youth is null || s.TeamAddress != youth.Address;
-            foreach (var s in allStaff.Where(s => s.Club?.Address == myClub && !s.Kind.Manager && s.JobCode is not (4 or 6) && InTeam(s)))
+            foreach (var s in allStaff.Where(s => s.Club?.Address == myClub && !s.Kind.Manager && s.JobCode is not (4 or 6 or 8 or 66 or 70) && InTeam(s)))
             {
                 Fm27Editor.Core.Players.OfferContract? c = null;
                 try { c = session.StaffContracts.Read(s); } catch (Exception) { }
-                if (!includeEnding && c?.Expires is { } e && e <= today) continue;
+                if (!includeEnding && c?.Expires is { } e && e < today) continue;
                 list.Add((s, c));
             }
             return list;
@@ -211,7 +211,7 @@ public sealed partial class MainWindow
         detail.Children.Add(status);
         var fireBody = new StackPanel { Spacing = 6 };
         fireBody.Children.Add(current);
-        fireBody.Children.Add(DevText("Sözleşmeler bugünün tarihiyle biter; tazminat ödenmez, oyun Devam'da hepsini bırakır. Sen kalırsın. U19 seçiliyken sadece U19 heyeti gider.", 12, UiKit.TextMuted));
+        fireBody.Children.Add(DevText("Sözleşmeler dünkü tarihle biter; tazminat ödenmez, oyun Devam'da hepsini bırakır. Sen kalırsın. U19 seçiliyken sadece U19 heyeti gider.", 12, UiKit.TextMuted));
         fireBody.Children.Add(fire);
         detail.Children.Add(DevCard("Teknik heyet", fireBody));
         var hireBody = new StackPanel { Spacing = 6 };
