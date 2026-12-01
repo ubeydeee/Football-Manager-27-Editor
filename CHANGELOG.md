@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.7
+
+- **Personel Merkezi (new):** fire the whole backroom staff of the first team or the U19 team in one go, without compensation (contracts end, the game releases them on Continue), set how many of each role you want per team, and sign the best free-agent staff for every role with one button.
+- **Satış Merkezi:** player swaps at both players' current values, and a young / regen transfer mode (players at or under 16, 17, 18 or 21, regens marked and filterable) that also brings under-18s from abroad; fees come out of the transfer budget. The other player's CA, PA, attributes, hidden attributes and personality are shown.
+- **Gelişim Merkezi:** meta development per position (attributes up to 20, paid by CA, stops at PA), hidden and personality targets that cost no CA (injury proneness can be lowered step by step), learning a new position without CA, a bulk plan that includes meta, and a development report with weekly snapshots and 7/30-day CA change.
+- **Asistan:** opposition and team instructions follow the game's own eleven and positions, the tactic reader reads every instruction card, the next opponent is picked automatically on match day, and the instruction rules were reworked.
+- **Antrenman Merkezi:** rest days and midweek rest are planned around the fixtures.
+
 ## 1.5.6
 
 - **Football Manager 27.1.1:** supported on Steam Windows, Game Pass and Steam macOS. FM Touch has no 27.1.1 update yet.
