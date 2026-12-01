@@ -110,6 +110,8 @@ public sealed partial class MainWindow
         public List<int> SeenYouth { get; set; } = [];
         // Assistant: my eleven per formation, one "playerId|position|roleId" per slot (empty parts = automatic).
         public Dictionary<string, List<string>> MyLineups { get; set; } = [];
+        // Personel Merkezi: wanted head count per staff job code.
+        public Dictionary<int, int> StaffQuota { get; set; } = [];
     }
 
     sealed class FocusShare
