@@ -58,6 +58,35 @@ public sealed partial class MainWindow
         },
     };
 
+    /// <summary>
+    /// The attributes the match engine leans on most for the player's best position. Community testing up to FM24 (FM-Arena,
+    /// the Reddit match-engine test) found Pace and Acceleration far ahead, then Jumping Reach, Strength, Balance, Agility,
+    /// Anticipation, Concentration and Dribbling; each position keeps those that matter for it, plus its own (keepers: their
+    /// shot-stopping set). Not measured on FM27 yet.
+    /// </summary>
+    static PlayerAttribute[] MetaAttributes(PlayerRecord p)
+    {
+        var slot = Enum.GetValues<PlayerPosition>().Where(x => (int)x < p.Positions.Length).MaxBy(x => p.Position(x));
+        return slot switch
+        {
+            PlayerPosition.Goalkeeper => [PlayerAttribute.Reflexes, PlayerAttribute.OneOnOnes, PlayerAttribute.Agility, PlayerAttribute.AerialReach,
+                PlayerAttribute.Handling, PlayerAttribute.Concentration, PlayerAttribute.Anticipation, PlayerAttribute.Acceleration],
+            PlayerPosition.DefenderCentral => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.JumpingReach, PlayerAttribute.Strength,
+                PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Positioning, PlayerAttribute.Balance, PlayerAttribute.Agility],
+            PlayerPosition.DefenderLeft or PlayerPosition.DefenderRight or PlayerPosition.WingBackLeft or PlayerPosition.WingBackRight =>
+                [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.Agility, PlayerAttribute.Balance, PlayerAttribute.Stamina,
+                 PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Dribbling, PlayerAttribute.Strength],
+            PlayerPosition.DefensiveMidfielder => [PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Pace, PlayerAttribute.Acceleration,
+                PlayerAttribute.Strength, PlayerAttribute.Positioning, PlayerAttribute.Balance, PlayerAttribute.Agility, PlayerAttribute.JumpingReach],
+            PlayerPosition.MidfielderCentral => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.Anticipation, PlayerAttribute.Concentration,
+                PlayerAttribute.Agility, PlayerAttribute.Balance, PlayerAttribute.Dribbling, PlayerAttribute.Stamina, PlayerAttribute.Strength],
+            PlayerPosition.Striker => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.JumpingReach, PlayerAttribute.Strength,
+                PlayerAttribute.Dribbling, PlayerAttribute.Balance, PlayerAttribute.Agility, PlayerAttribute.Anticipation, PlayerAttribute.Concentration],
+            _ => [PlayerAttribute.Pace, PlayerAttribute.Acceleration, PlayerAttribute.Dribbling, PlayerAttribute.Agility, PlayerAttribute.Balance,
+                  PlayerAttribute.Anticipation, PlayerAttribute.Concentration, PlayerAttribute.Strength],
+        };
+    }
+
     static IBrush DevValueColor(int value) => value >= 16 ? DevGreen : value >= 11 ? UiKit.TextPrimary : value >= 6 ? DevAmber : UiKit.Brush("#EF4444");
 
     static string DevStatus(int id, FocusPlan? plan, bool running) =>
@@ -651,6 +680,7 @@ public sealed partial class MainWindow
                 if (roleChoices.Count == 0) FocusSay("FM27 rol kataloğu bulunamadı; rol hedefi kullanılamıyor.");
             }
             finishText.Text = FinishEstimate(plan, planNeed, planLeft);
+            UpdateMeta();
             chartHost.Content = HistoryChart(plan);
             UpdateProjection();
         }
@@ -805,6 +835,46 @@ public sealed partial class MainWindow
             SaveFocus();
             ReloadTemplates(null);
         });
+        // ---------- Meta gelişim ----------
+        var metaGoal = new TextBox { Text = "20", Width = 56 };
+        ToolTip.SetTip(metaGoal, "Meta özellikler bu değere kadar yükseltilir (1-20). Rol planındaki özellik başına sınır burada yok.");
+        var metaFirst = new CheckBox { Content = "Planın sırasında öne al", IsChecked = true };
+        var metaText = DevText("", 12.5, UiKit.TextSecondary);
+        metaText.TextWrapping = TextWrapping.Wrap;
+        List<FocusStep> MetaSteps(PlayerRecord p, int goal) =>
+            MetaAttributes(p).Select(a => "A:" + a)
+                .Where(k => (planValues.TryGetValue(k, out int planned) ? planned : FocusValue(p, k)) < goal)
+                .Select(k => new FocusStep { Key = k, Target = goal }).ToList();
+        int MetaGoal() => int.TryParse((metaGoal.Text ?? "").Trim(), out int g) && g >= 1 && g <= 20 ? g : 20;
+        void UpdateMeta()
+        {
+            if (selected is not { } p) { metaText.Text = ""; return; }
+            int goal = MetaGoal();
+            var keys = MetaAttributes(p).Select(a => "A:" + a).ToList();
+            var steps = MetaSteps(p, goal);
+            var est = EstimateSteps(p, steps, 0, new Dictionary<string, int>(planValues));
+            double cost = est.Sum(e => e.Cost);
+            double free = planLeft - planNeed - cost;
+            metaText.Text = "Bu mevkinin meta özellikleri: " + string.Join(" · ", keys.Select(k => $"{FocusName(k)} {FocusValue(p, k)}")) + "
+" +
+                (steps.Count == 0 ? $"Hepsi zaten {goal} (ya da planda {goal}'ye çıkıyor)."
+                    : $"{goal}'ye çıkarmak: {est.Sum(e => e.Points)} puan ≈ {cost:0.0} CA. " +
+                      (free >= 0 ? $"PA'ya kalan CA'ya sığıyor (boşta ≈ {free:0.0})." : $"PA'ya kalan CA'yı {-free:0.0} aşıyor: PA'ya ulaşınca kalan puanlar verilmez."));
+        }
+        metaGoal.TextChanged += (_, _) => UpdateMeta();
+        var makeMetaPlan = FocusButton("Meta planı ekle", () =>
+        {
+            if (Plan() is not { } plan || selected is null) return;
+            if (!int.TryParse((metaGoal.Text ?? "").Trim(), out int goal) || goal < 1 || goal > 20) { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
+            var added = MetaSteps(selected, goal);
+            if (added.Count == 0) { FocusSay($"Meta özelliklerin hepsi zaten {goal}."); return; }
+            if (metaFirst.IsChecked == true) plan.Steps.InsertRange(Math.Min(plan.Done, plan.Steps.Count), added);
+            else plan.Steps.AddRange(added);
+            Changed();
+            FocusSay($"Meta planı: {added.Count} özellik {goal}'ye kadar plana eklendi.");
+        });
+        makeMetaPlan.Classes.Add("accent");
+
         var makeRolePlan = FocusButton("Bu role göre plan oluştur", () =>
         {
             if (Plan() is not { } plan || selected is null || roleBox.SelectedItem is not RoleChoice rc) { FocusSay("Önce bir rol seç."); return; }
@@ -1015,6 +1085,11 @@ public sealed partial class MainWindow
         traitBody.Children.Add(traitList);
         traitBody.Children.Add(FocusRow(FocusButton("Yukarı", () => MoveTrait(-1)), FocusButton("Aşağı", () => MoveTrait(1)), removeTrait));
         traitBody.Children.Add(traitState);
+        var metaBody = new StackPanel { Spacing = 8 };
+        metaBody.Children.Add(metaText);
+        metaBody.Children.Add(FocusRow(FocusLabel("Hedef"), metaGoal, metaFirst, makeMetaPlan));
+        metaBody.Children.Add(DevText("Her meta özellik hedefe kadar tek adım olarak eklenir; özellik başına +4 gibi bir sınır yoktur, Güç de 20'ye kadar gider. Puanlar diğer adımlar gibi oyuncunun kazandığı CA'yla verilir; PA'ya ulaşınca durur. Liste FM24'e kadarki topluluk testlerine dayanır, FM27'de henüz ölçülmedi.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Meta gelişim", metaBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
