@@ -24,6 +24,19 @@ public sealed record ClubEntry(ulong Address, int? Id, string? Name, string? Sho
 /// </summary>
 public static class ClubDirectory
 {
+    /// <summary>The team's age limit (100 for the first team, 21, 19, 18 for youth teams); null when the profile has no
+    /// age-limit offset or the address is no longer a team.</summary>
+    public static byte? AgeLimit(IProcessMemory memory, OffsetProfile profile, ulong moduleBase, ulong team)
+    {
+        if (team == 0 || profile.Team is not { } t || t.AgeLimit is not { } age) return null;
+        try
+        {
+            if (memory.ReadUInt64(team) != moduleBase + t.VtableRva) return null;
+            return memory.Read(team + (ulong)age, 1)[0];
+        }
+        catch (Exception) { return null; }
+    }
+
     const int MaxSquad = 200, MaxName = 200;
 
     /// <summary>
