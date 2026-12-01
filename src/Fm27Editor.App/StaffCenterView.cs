@@ -231,7 +231,9 @@ public sealed partial class MainWindow
                     var picks = new List<string>();
                     int tried = 0;
                     string? reason = null;
-                    var pool = free.Where(s => !used.Contains(s.Address));
+                    // Filling slots takes people whose strongest role is this job (a scout is not made a coach); the
+                    // best-for-the-job run ranks by the job's attributes instead.
+                    var pool = free.Where(s => !used.Contains(s.Address) && (!cheapest || StaffRoleScore.SuitsJob(job, s.Roles)));
                     var order = cheapest
                         ? pool.OrderBy(s => s.CurrentReputation).ThenBy(s => s.CurrentAbility)
                         : pool.OrderByDescending(s => StaffRoleScore.Score(job, s)).ThenByDescending(s => s.CurrentAbility);
