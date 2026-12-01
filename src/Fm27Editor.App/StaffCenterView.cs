@@ -237,8 +237,9 @@ public sealed partial class MainWindow
                         : pool.OrderByDescending(s => StaffRoleScore.Score(job, s)).ThenByDescending(s => s.CurrentAbility);
                     foreach (var s in order)
                     {
-                        // Stop after 25 refusals in a row for one role: the same reason will not change down the list.
-                        if (picks.Count >= want || tried - picks.Count >= 25) break;
+                        // The best-for-the-job run stops after 25 refusals (the same reason will not change down the list);
+                        // filling slots keeps going past refused people until every gap is filled (up to 1,000 tries).
+                        if (picks.Count >= want || tried - picks.Count >= (cheapest ? 1000 : 25)) break;
                         tried++;
                         used.Add(s.Address);
                         int wage = StaffCenterWage(s);
@@ -253,7 +254,7 @@ public sealed partial class MainWindow
                         catch (Exception ex) { reason ??= UserMessage.For(ex); failed.Add($"{s.DisplayName}: {UserMessage.For(ex)}"); }
                     }
                     var line = DevText($"{name}: " + (picks.Count > 0 ? string.Join(", ", picks) : tried == 0 ? "kulüpsüz personel bulunamadı" : "alınamadı")
-                        + (reason is not null ? $" — {tried - picks.Count} kişi alınamadı: {reason}" : "") + (picks.Count < want ? $" ({want - picks.Count} eksik)" : ""), 12.5, UiKit.TextSecondary);
+                        + (reason is not null ? $" — {tried - picks.Count} kişi alınamadı: {reason}" : "") + (picks.Count < want ? $" ({want - picks.Count} eksik)" : cheapest ? $" ({picks.Count}/{want} boşluk doldu)" : ""), 12.5, UiKit.TextSecondary);
                     line.TextWrapping = TextWrapping.Wrap;
                     result.Children.Add(line);
                 }
