@@ -97,7 +97,7 @@ public sealed partial class MainWindow
 
         /// <summary>The chosen team's backroom staff whose contract still runs (the human manager and the board left out):
         /// the U19 team's own staff, or for the first team everyone else at the club.</summary>
-        List<(StaffRecord Staff, Fm27Editor.Core.Players.OfferContract? Contract)> Ours(DateOnly today)
+        List<(StaffRecord Staff, Fm27Editor.Core.Players.OfferContract? Contract)> Ours(DateOnly today, bool includeEnding = false)
         {
             var list = new List<(StaffRecord, Fm27Editor.Core.Players.OfferContract?)>();
             if (Youth() && youth is null) return list;
@@ -106,7 +106,7 @@ public sealed partial class MainWindow
             {
                 Fm27Editor.Core.Players.OfferContract? c = null;
                 try { c = session.StaffContracts.Read(s); } catch (Exception) { }
-                if (c?.Expires is { } e && e < today) continue;
+                if (!includeEnding && c?.Expires is { } e && e <= today) continue;
                 list.Add((s, c));
             }
             return list;
@@ -148,7 +148,7 @@ public sealed partial class MainWindow
             int done = 0;
             var failed = new List<string>();
             using (backend.Edits.Group("Staff", "Personel Merkezi", "Bütün teknik heyeti kov"))
-                foreach (var (s, c) in Ours(today))
+                foreach (var (s, c) in Ours(today, includeEnding: true))
                 {
                     if (c is null) { failed.Add($"{s.DisplayName}: sözleşme okunamadı"); continue; }
                     try { backend.Edits.Execute(() => session.StaffContracts.Expire(s, c, today)); done++; }
@@ -211,7 +211,7 @@ public sealed partial class MainWindow
         detail.Children.Add(status);
         var fireBody = new StackPanel { Spacing = 6 };
         fireBody.Children.Add(current);
-        fireBody.Children.Add(DevText("Sözleşmeler dünkü tarihle biter; tazminat ödenmez, oyun Devam'da hepsini bırakır. Sen kalırsın. U19 seçiliyken sadece U19 heyeti gider.", 12, UiKit.TextMuted));
+        fireBody.Children.Add(DevText("Sözleşmeler bugünün tarihiyle biter; tazminat ödenmez, oyun Devam'da hepsini bırakır. Sen kalırsın. U19 seçiliyken sadece U19 heyeti gider.", 12, UiKit.TextMuted));
         fireBody.Children.Add(fire);
         detail.Children.Add(DevCard("Teknik heyet", fireBody));
         var hireBody = new StackPanel { Spacing = 6 };

@@ -57,4 +57,13 @@ public class StaffContractTests
         Assert.True(_w.Memory.TryWrite(Person + 0xA8, BitConverter.GetBytes(0x6002_0000UL)));
         Assert.Throws<StaleObjectException>(() => Access().Set(_arteta, Access().Read(_arteta) ?? c, new(1, ContractType.FullTime, false, new DateOnly(2026, 1, 1), new DateOnly(2027, 1, 1))));
     }
+
+    [Fact]
+    public void Expire_ends_the_contract_on_the_game_date()
+    {
+        // 1/12/2026 is day 335 of a non-leap year (334 days in January-November, plus 1): 0x014F, year 2026 = 0x07EA.
+        Access().Expire(_arteta, Access().Read(_arteta)!, new DateOnly(2026, 12, 1));
+        Assert.Equal(Convert.FromHexString("4F01EA07"), _w.Bytes(Contract, 0xD0)[0x48..0x4C]);
+        Assert.Equal(new DateOnly(2026, 7, 13), Access().Read(_arteta)!.Started);
+    }
 }
