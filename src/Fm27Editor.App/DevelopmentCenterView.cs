@@ -520,20 +520,6 @@ public sealed partial class MainWindow
         ToolTip.SetTip(positionTarget, "20 = Usta (Natural).");
         ToolTip.SetTip(positionDays, "Kaç oyun gününde bir 1 puan.");
         var metaGoal = new TextBox { Text = "20", Width = 56 };
-        var paValue = new TextBox { Width = 64, Watermark = "1-500" };
-        var applyPa = FocusButton("Bu oyuncuya uygula", () =>
-        {
-            if (selected is null) { FocusSay("Önce bir oyuncu seç."); return; }
-            if (!int.TryParse(paValue.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { FocusSay($"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."); return; }
-            var player = selected;
-            try
-            {
-                backend.Edits.Execute("Player", player.DisplayName, "Potential ability", () => session.Writer.SetPotentialAbility(player, pa));
-                FocusSay($"{player.DisplayName}: PA {player.PotentialAbility} → {pa}. Continue in FM to see updates.");
-                RefreshSelected();
-            }
-            catch (Exception ex) { FocusSay($"{player.DisplayName}: PA yazılamadı: {UserMessage.For(ex)}"); }
-        });
         ToolTip.SetTip(metaGoal, "Meta özellikler bu değere kadar yükseltilir (1-20). Rol planındaki özellik başına sınır burada yok.");
         var metaFirst = new CheckBox { Content = "Planın sırasında öne al", IsChecked = true };
         var metaText = DevText("", 12.5, UiKit.TextSecondary);
@@ -1170,7 +1156,21 @@ public sealed partial class MainWindow
         metaBody.Children.Add(FocusRow(FocusLabel("Hedef"), metaGoal, metaFirst, makeMetaPlan));
         metaBody.Children.Add(DevText("Her meta özellik hedefe kadar tek adım olarak eklenir; özellik başına +4 gibi bir sınır yoktur, Güç de 20'ye kadar gider. Puanlar diğer adımlar gibi oyuncunun kazandığı CA'yla verilir; PA'ya ulaşınca durur. Liste FM24'e kadarki topluluk testlerine dayanır, FM27'de henüz ölçülmedi.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Meta gelişim", metaBody));
-        detail.Children.Add(DevCard("PA ayarla", FocusRow(FocusLabel("Yeni PA"), paValue, applyPa)));
+        var paNewBox = new TextBox { Width = 64, Watermark = "1-500" };
+        var applyPa = FocusButton("Bu oyuncuya uygula", () =>
+        {
+            if (selected is null) { FocusSay("Önce bir oyuncu seç."); return; }
+            if (!int.TryParse(paNewBox.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { FocusSay($"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."); return; }
+            var player = selected;
+            try
+            {
+                backend.Edits.Execute("Player", player.DisplayName, "Potential ability", () => session.Writer.SetPotentialAbility(player, pa));
+                FocusSay($"{player.DisplayName}: PA {player.PotentialAbility} → {pa}. Continue in FM to see updates.");
+                RefreshSelected();
+            }
+            catch (Exception ex) { FocusSay($"{player.DisplayName}: PA yazılamadı: {UserMessage.For(ex)}"); }
+        });
+        detail.Children.Add(DevCard("PA ayarla", FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa)));
         var hiddenBody = new StackPanel { Spacing = 8 };
         hiddenBody.Children.Add(FocusRow(hiddenPick, FocusLabel("Hedef"), hiddenTarget, FocusLabel("kaç günde bir"), hiddenDays, addHidden));
         hiddenBody.Children.Add(hiddenList);
@@ -1195,7 +1195,7 @@ public sealed partial class MainWindow
         leftTop.Children.Add(peopleCount);
         var leftBottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
         Button WideButton(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
-        leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (meta dahil)", ShowBulkPicker)));
+        leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (meta dahil)", () => ShowBulkPicker())));
         leftBottom.Children.Add(WideButton(FocusButton("Toplu PA ayarla", () => ShowBulkPicker(bulkPa: true))));
         leftBottom.Children.Add(WideButton(FocusButton("Gelişim raporu", ShowDevelopmentReport)));
         leftBottom.Children.Add(WideButton(FocusButton("Kadro gelişim panosu", ShowSquadBoard)));
