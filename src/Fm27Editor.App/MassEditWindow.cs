@@ -216,8 +216,8 @@ internal sealed partial class MassEditWindow : Window
         Add(general, Kind.PlayerQuality, (int)PlayerQuality.CurrentReputation, "Reputation", "Current", 0, 10000);
         Add(general, Kind.PlayerQuality, (int)PlayerQuality.WorldReputation, "Reputation", "World", 0, 10000);
         AddHeader(general, "Ability");
-        Add(general, Kind.PlayerQuality, (int)PlayerQuality.CurrentAbility, "Ability", "Current Ability", 1, 200);
-        Add(general, Kind.PlayerQuality, (int)PlayerQuality.PotentialAbility, "Ability", "Potential Ability", 1, 200);
+        Add(general, Kind.PlayerQuality, (int)PlayerQuality.CurrentAbility, "Ability", "Current Ability", 1, PlayerWriter.MaxAbility);
+        Add(general, Kind.PlayerQuality, (int)PlayerQuality.PotentialAbility, "Ability", "Potential Ability", 1, PlayerWriter.MaxAbility);
         AddCheck(general, "Match CA to PA", out _);
         sections.Add(("General", general));
 
