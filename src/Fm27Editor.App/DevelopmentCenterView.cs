@@ -1157,11 +1157,14 @@ public sealed partial class MainWindow
         metaBody.Children.Add(DevText("Her meta özellik hedefe kadar tek adım olarak eklenir; özellik başına +4 gibi bir sınır yoktur, Güç de 20'ye kadar gider. Puanlar diğer adımlar gibi oyuncunun kazandığı CA'yla verilir; PA'ya ulaşınca durur. Liste FM24'e kadarki topluluk testlerine dayanır, FM27'de henüz ölçülmedi.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Meta gelişim", metaBody));
         var paNewBox = new TextBox { Width = 64, Watermark = "1-500" };
-        var applyPa = FocusButton("Bu oyuncuya uygula", () =>
+        // Writes the selected player's PA from its current value (a typed value or a step), clamped to 1-500.
+        void SetSelectedPa(Func<int, int> next)
         {
             if (selected is null) { FocusSay("Önce bir oyuncu seç."); return; }
-            if (!int.TryParse(paNewBox.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { FocusSay($"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."); return; }
+            if (session.Players.Reload(selected.Address) is { } fresh && fresh.Id == selected.Id) selected = fresh;
             var player = selected;
+            int pa = Math.Clamp(next(player.PotentialAbility), 1, PlayerWriter.MaxAbility);
+            if (pa == player.PotentialAbility) { FocusSay($"{player.DisplayName}: PA zaten {pa}."); return; }
             try
             {
                 backend.Edits.Execute("Player", player.DisplayName, "Potential ability", () => session.Writer.SetPotentialAbility(player, pa));
@@ -1169,8 +1172,15 @@ public sealed partial class MainWindow
                 RefreshSelected();
             }
             catch (Exception ex) { FocusSay($"{player.DisplayName}: PA yazılamadı: {UserMessage.For(ex)}"); }
+        }
+        var applyPa = FocusButton("Bu oyuncuya uygula", () =>
+        {
+            if (!int.TryParse(paNewBox.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { FocusSay($"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."); return; }
+            SetSelectedPa(_ => pa);
         });
-        detail.Children.Add(DevCard("PA ayarla", FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa)));
+        var paDown = FocusButton("PA -10", () => SetSelectedPa(pa => pa - 10));
+        var paUp = FocusButton("PA +10", () => SetSelectedPa(pa => pa + 10));
+        detail.Children.Add(DevCard("PA ayarla", FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa, paDown, paUp)));
         var hiddenBody = new StackPanel { Spacing = 8 };
         hiddenBody.Children.Add(FocusRow(hiddenPick, FocusLabel("Hedef"), hiddenTarget, FocusLabel("kaç günde bir"), hiddenDays, addHidden));
         hiddenBody.Children.Add(hiddenList);

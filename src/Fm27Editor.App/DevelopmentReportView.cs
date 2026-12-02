@@ -30,28 +30,42 @@ public sealed partial class MainWindow
         var paValue = new TextBox { Width = 64, Watermark = "1-500" };
         var paResult = DevText("", 12.5, UiKit.TextSecondary);
         paResult.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        var next = FocusButton(bulkPa ? "PA'yı uygula" : "Devam", () =>
+        // Gives every ticked player a PA worked out from his current one (a typed value or a step), clamped to 1-500.
+        void ApplyPa(string title, Func<int, int> target, string done1)
         {
             var chosen = players.Where((_, i) => boxes[i].IsChecked == true).ToList();
-            if (chosen.Count == 0) { FocusSay("Önce en az bir oyuncu işaretle."); return; }
-            if (!bulkPa) { window?.Close(); ShowBulkFocusPlan(chosen); return; }
-            if (!int.TryParse(paValue.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { paResult.Text = $"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."; return; }
+            if (chosen.Count == 0) { paResult.Text = "Önce en az bir oyuncu işaretle."; return; }
             int done = 0;
             var failed = new List<string>();
-            using (backend.Edits.Group("Player", "Gelişim Merkezi", $"Toplu PA {pa}"))
+            using (backend.Edits.Group("Player", "Gelişim Merkezi", title))
                 foreach (var p in chosen)
                 {
                     var fresh = backend.Session.Players.Reload(p.Address) is { } r && r.Id == p.Id ? r : p;
+                    int pa = Math.Clamp(target(fresh.PotentialAbility), 1, PlayerWriter.MaxAbility);
+                    if (pa == fresh.PotentialAbility) continue;
                     try { backend.Edits.Execute("Player", fresh.DisplayName, "Potential ability", () => backend.Session.Writer.SetPotentialAbility(fresh, pa)); done++; }
                     catch (Exception ex) { failed.Add($"{fresh.DisplayName}: {UserMessage.For(ex)}"); }
                 }
-            paResult.Text = $"{done} oyuncunun PA'sı {pa} oldu." + (failed.Count > 0 ? $" {failed.Count} oyuncu değişmedi ({string.Join("; ", failed.Take(3))})." : "") + " Continue in FM to see updates.";
+            paResult.Text = $"{done} oyuncu: {done1}." + (failed.Count > 0 ? $" {failed.Count} oyuncu değişmedi ({string.Join("; ", failed.Take(3))})." : "") + " Continue in FM to see updates.";
+        }
+        var paDown = FocusButton("PA -10", () => ApplyPa("Toplu PA -10", pa => pa - 10, "PA 10 azaldı"));
+        var paUp = FocusButton("PA +10", () => ApplyPa("Toplu PA +10", pa => pa + 10, "PA 10 arttı"));
+        var next = FocusButton(bulkPa ? "PA'yı uygula" : "Devam", () =>
+        {
+            if (!bulkPa)
+            {
+                var chosen = players.Where((_, i) => boxes[i].IsChecked == true).ToList();
+                if (chosen.Count == 0) { FocusSay("Önce en az bir oyuncu işaretle."); return; }
+                window?.Close(); ShowBulkFocusPlan(chosen); return;
+            }
+            if (!int.TryParse(paValue.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { paResult.Text = $"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."; return; }
+            ApplyPa($"Toplu PA {pa}", _ => pa, $"PA {pa} oldu");
         });
         next.Classes.Add("accent");
         var content = new DockPanel { Margin = new Thickness(14), LastChildFill = true };
         var top = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
         top.Children.Add(DevText(bulkPa ? "TOPLU PA: OYUNCULARI SEÇ" : "TOPLU PLAN: OYUNCULARI SEÇ", 15, DevPurple, true));
-        if (bulkPa) top.Children.Add(FocusRow(FocusLabel("Yeni PA"), paValue));
+        if (bulkPa) top.Children.Add(FocusRow(FocusLabel("Yeni PA"), paValue, paDown, paUp));
         top.Children.Add(FocusRow(all, young, none, next));
         if (bulkPa) top.Children.Add(paResult);
         DockPanel.SetDock(top, Dock.Top);
