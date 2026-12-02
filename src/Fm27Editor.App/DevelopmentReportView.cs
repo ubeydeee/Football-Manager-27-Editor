@@ -11,7 +11,8 @@ namespace Fm27Editor.App;
 public sealed partial class MainWindow
 {
     /// <summary>Our club's players with tick boxes; the ticked ones go to the bulk plan (template, targets, role or meta).</summary>
-    void ShowBulkPicker()
+    /// <param name="bulkPa">Pick players and give them all one PA (1-500) instead of opening the bulk plan.</param>
+    void ShowBulkPicker(bool bulkPa = false)
     {
         if (backend.Data is not { } data) { FocusSay("Önce Load Game ile kariyeri yükle."); return; }
         if (MyClubAddress() is not { } club) { FocusSay("Menajerinin kulübü bulunamadı."); return; }
@@ -26,24 +27,39 @@ public sealed partial class MainWindow
         var all = FocusButton("Hepsini seç", () => boxes.ForEach(b => b.IsChecked = true));
         var young = FocusButton("21 yaş ve altını seç", () => { for (int i = 0; i < boxes.Count; i++) boxes[i].IsChecked = AgeOf(players[i]) is <= 21; });
         var none = FocusButton("Temizle", () => boxes.ForEach(b => b.IsChecked = false));
-        var next = FocusButton("Devam", () =>
+        var paValue = new TextBox { Width = 64, Watermark = "1-500" };
+        var paResult = DevText("", 12.5, UiKit.TextSecondary);
+        paResult.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        var next = FocusButton(bulkPa ? "PA'yı uygula" : "Devam", () =>
         {
             var chosen = players.Where((_, i) => boxes[i].IsChecked == true).ToList();
             if (chosen.Count == 0) { FocusSay("Önce en az bir oyuncu işaretle."); return; }
-            window?.Close();
-            ShowBulkFocusPlan(chosen);
+            if (!bulkPa) { window?.Close(); ShowBulkFocusPlan(chosen); return; }
+            if (!int.TryParse(paValue.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { paResult.Text = $"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."; return; }
+            int done = 0;
+            var failed = new List<string>();
+            using (backend.Edits.Group("Player", "Gelişim Merkezi", $"Toplu PA {pa}"))
+                foreach (var p in chosen)
+                {
+                    var fresh = backend.Session.Players.Reload(p.Address) is { } r && r.Id == p.Id ? r : p;
+                    try { backend.Edits.Execute("Player", fresh.DisplayName, "Potential ability", () => backend.Session.Writer.SetPotentialAbility(fresh, pa)); done++; }
+                    catch (Exception ex) { failed.Add($"{fresh.DisplayName}: {UserMessage.For(ex)}"); }
+                }
+            paResult.Text = $"{done} oyuncunun PA'sı {pa} oldu." + (failed.Count > 0 ? $" {failed.Count} oyuncu değişmedi ({string.Join("; ", failed.Take(3))})." : "") + " Continue in FM to see updates.";
         });
         next.Classes.Add("accent");
         var content = new DockPanel { Margin = new Thickness(14), LastChildFill = true };
         var top = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
-        top.Children.Add(DevText("TOPLU PLAN: OYUNCULARI SEÇ", 15, DevPurple, true));
+        top.Children.Add(DevText(bulkPa ? "TOPLU PA: OYUNCULARI SEÇ" : "TOPLU PLAN: OYUNCULARI SEÇ", 15, DevPurple, true));
+        if (bulkPa) top.Children.Add(FocusRow(FocusLabel("Yeni PA"), paValue));
         top.Children.Add(FocusRow(all, young, none, next));
+        if (bulkPa) top.Children.Add(paResult);
         DockPanel.SetDock(top, Dock.Top);
         content.Children.Add(top);
         content.Children.Add(new ScrollViewer { Content = list });
         window = new Window
         {
-            Title = "Toplu plan", Width = 640, Height = 700, Background = UiKit.WindowBg, Content = content,
+            Title = bulkPa ? "Toplu PA" : "Toplu plan", Width = 640, Height = 700, Background = UiKit.WindowBg, Content = content,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         window.Show(this);
