@@ -115,10 +115,20 @@ public class PlayerWriterTests
         Assert.Equal(new byte[] { 110, 0, 0xD5, 0x07 }, _w.Bytes(TestWorld.Mainoo + 0x310, 4));
     }
 
+    // The cap was 200, the game's own range; the owner set a PA of 500 in the game and it played on (CA grew to about 330),
+    // so the editor now allows up to 500 and still refuses more.
     [Fact]
-    public void Refuses_ability_above_200()
+    public void Refuses_ability_above_500()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => Writer().SetCurrentAbility(Mainoo(), 201));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Writer().SetCurrentAbility(Mainoo(), 501));
         Assert.Equal(new byte[] { 153, 0 }, _w.Bytes(TestWorld.Mainoo + 0x264, 2));
+    }
+
+    [Fact]
+    public void Writes_ability_of_500_as_a_16_bit_value()
+    {
+        // 500 = 0x01F4, little-endian F4 01.
+        Writer().SetCurrentAbility(Mainoo(), 500);
+        Assert.Equal(new byte[] { 0xF4, 0x01 }, _w.Bytes(TestWorld.Mainoo + 0x264, 2));
     }
 }
