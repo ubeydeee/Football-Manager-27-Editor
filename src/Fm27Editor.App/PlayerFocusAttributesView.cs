@@ -33,6 +33,8 @@ public sealed partial class MainWindow
         public int Target { get; set; }
         public int Days { get; set; } = 30;
         public string LastDate { get; set; } = "";
+        // Set by the attribute/position lowering card: the value only goes down and CA drops by what each point was worth.
+        public bool Drop { get; set; }
     }
 
     sealed class FocusPlan
@@ -334,6 +336,28 @@ public sealed partial class MainWindow
     /// How much recommended CA one more point of the attribute costs for this player (his best position), averaged over
     /// four points so the answer has decimals. -1 when the attribute does not count.
     /// </summary>
+    /// <summary>The recommended CA with one attribute (A:) or position (M:) set to <paramref name="value"/>, or null for
+    /// other keys.</summary>
+    static int? RcaWith(PlayerRecord player, string key, int value)
+    {
+        int scale = Math.Max(1, player.AttributeScale);
+        if (key.StartsWith("M:", StringComparison.Ordinal))
+        {
+            var positions = (byte[])player.Positions.Clone();
+            positions[(int)Enum.Parse<PlayerPosition>(key[2..])] = (byte)Math.Clamp(value, 1, 20);
+            return RcaCalculator.Calculate(player.RawAttributes, positions);
+        }
+        int index = FocusRcaIndex(key);
+        if (index < 0) return null;
+        var raw = (byte[])player.RawAttributes.Clone();
+        raw[index] = (byte)Math.Clamp(value * scale, 1, 100);
+        return RcaCalculator.Calculate(raw, player.Positions);
+    }
+
+    /// <summary>"≈ X CA" text for how much the recommended CA moves when the key goes to <paramref name="value"/>.</summary>
+    static string RcaChangeText(PlayerRecord player, string key, int value) =>
+        RcaWith(player, key, value) is { } with ? $"{(with - RcaCalculator.Calculate(player) is var d && d > 0 ? "+" : "")}{with - RcaCalculator.Calculate(player)} CA" : "CA'ya etkisi yok";
+
     static double FocusCost(PlayerRecord player, string key) =>
         FocusCostRaw(player.RawAttributes, player.Positions, player.AttributeScale, key);
 
@@ -573,7 +597,7 @@ public sealed partial class MainWindow
             int next = value < goal ? value + 1 : value - 1;
             // Ordinary attributes are only ever lowered here, and CA drops by what the point was worth (the fall in
             // recommended CA), so PA has that much more room; the game grows CA back and the plan banks it as usual.
-            bool frees = !IsFreeKey(target.Key);
+            bool frees = target.Drop || !IsFreeKey(target.Key);
             if (frees && next > value) continue;
             int before = frees ? RcaCalculator.Calculate(player) : 0;
             string given = $"{FocusName(target.Key)} → {next}";
