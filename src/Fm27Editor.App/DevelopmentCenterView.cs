@@ -930,7 +930,7 @@ public sealed partial class MainWindow
             positionPick.ItemsSource = positionKeys.Select(x => new FocusChoice(x.Key, $"{x.Name.Replace("Mevki: ", "")}   [{FocusValue(p, x.Key)}]   usta olursa {RcaChangeText(p, x.Key, 20)}")).ToList();
             positionPick.SelectedIndex = m;
             hiddenList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 0).Select(t => TargetLine(p, t)).ToList();
-            dropList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 2).Select(t => TargetLine(p, t)).ToList();
+            dropList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 2).Select(t => TargetLine(p, t) + (t.Running ? "  · çalışıyor" : "  · durdu")).ToList();
             positionList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 1).Select(t => TargetLine(p, t)).ToList();
         }
         // 0 hidden/personality, 1 position, 2 lowering an ordinary attribute.
@@ -959,6 +959,17 @@ public sealed partial class MainWindow
         var removeHidden = FocusButton("Seçileni sil", () => RemoveTarget(hiddenList, 0));
         var addDrop = FocusButton("Ekle / güncelle", () => AddTarget(dropPick, dropTarget, dropDays, drop: true));
         var removeDrop = FocusButton("Seçileni sil", () => RemoveTarget(dropList, 2));
+        void RunDrop(bool run)
+        {
+            if (Plan() is not { } plan) return;
+            var own = plan.Targets.Where(t => TargetGroup(t) == 2).ToList();
+            if (dropList.SelectedIndex < 0 || dropList.SelectedIndex >= own.Count) { FocusSay("Önce listeden bir hedef seç."); return; }
+            own[dropList.SelectedIndex].Running = run;
+            Changed();
+            FocusSay($"{FocusName(own[dropList.SelectedIndex].Key)}: " + (run ? "düşürme başladı." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas.") : "düşürme durdu."));
+        }
+        var startDrop = FocusButton("Seçileni başlat", () => RunDrop(true));
+        var stopDrop = FocusButton("Seçileni durdur", () => RunDrop(false));
         var addPosition = FocusButton("Ekle / güncelle", () => AddTarget(positionPick, positionTarget, positionDays));
         var removePosition = FocusButton("Seçileni sil", () => RemoveTarget(positionList, 1));
 
@@ -1231,8 +1242,8 @@ public sealed partial class MainWindow
         var dropBody = new StackPanel { Spacing = 8 };
         dropBody.Children.Add(FocusRow(dropPick, FocusLabel("Hedef"), dropTarget, FocusLabel("kaç günde bir"), dropDays, addDrop));
         dropBody.Children.Add(dropList);
-        dropBody.Children.Add(FocusRow(removeDrop));
-        dropBody.Children.Add(DevText("Plan tıkanınca (koruma, PA sınırı ya da CA PA'ya ulaştığında) gereksiz bir özellik ya da mevki takviminde birer puan düşer ve CA o puanın değeri kadar düşer; PA'ya o kadar yer açılır. Liste en çok yer açandan başlar: uzak hattaki mevkiler (stoperde forvet gibi) çok yönlülük ücreti yüzünden en çok yeri açar. Oyun CA'yı yeniden büyüttükçe plan onu sıradaki adımlara harcar. PA değişmez.", 11.5, UiKit.TextMuted));
+        dropBody.Children.Add(FocusRow(startDrop, stopDrop, removeDrop));
+        dropBody.Children.Add(DevText("Hedef eklenince durur; sen Seçileni başlat deyince takviminde birer puan düşer ve CA o puanın değeri kadar düşer (koruma beklerken CA aynı kalır, aradaki fark kapanır). Liste en çok yer açandan başlar. PA değişmez.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Özellik ve mevki düşürme (CA düşer, yer açılır)", dropBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));

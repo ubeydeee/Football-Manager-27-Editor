@@ -35,6 +35,8 @@ public sealed partial class MainWindow
         public string LastDate { get; set; } = "";
         // Set by the attribute/position lowering card: the value only goes down and CA drops by what each point was worth.
         public bool Drop { get; set; }
+        // Lowering targets only run while the owner has them started (they start stopped).
+        public bool Running { get; set; }
     }
 
     sealed class FocusPlan
@@ -585,14 +587,9 @@ public sealed partial class MainWindow
     /// Moves each free target one point towards its value when its spacing in game days has passed. Hidden attributes,
     /// personality and position familiarity are given without paying from the saved CA. Returns true when the plan changed.
     /// </summary>
-    /// <param name="note">This round's plan note: lowering targets wait until the plan is stuck.</param>
+    /// <param name="note">This round's plan note (under the guard a lowering step leaves CA as it is).</param>
     bool FocusTargets(PlayerRecord player, FocusPlan plan, string note = "")
     {
-        // Lowering targets only run once the plan cannot go on by itself: the guard is holding it, the next step would
-        // put the recommended CA above PA, or CA has reached PA with steps left.
-        bool stuck = plan.Done < plan.Steps.Count
-            && (note.StartsWith("Koruma", StringComparison.Ordinal) || note.StartsWith("PA sınırı", StringComparison.Ordinal)
-                || player.CurrentAbility >= player.PotentialAbility);
         // Held by the guard, the attributes are already worth more than CA: lowering one closes that gap, so CA stays.
         bool guardHeld = note.StartsWith("Koruma", StringComparison.Ordinal);
         bool changed = MigrateTargets(plan);
@@ -608,7 +605,7 @@ public sealed partial class MainWindow
             // Ordinary attributes are only ever lowered here, and CA drops by what the point was worth (the fall in
             // recommended CA), so PA has that much more room; the game grows CA back and the plan banks it as usual.
             bool frees = target.Drop || !IsFreeKey(target.Key);
-            if (frees && (next > value || !stuck)) continue;
+            if (frees && (next > value || !target.Running)) continue;
             int before = frees ? RcaCalculator.Calculate(player) : 0;
             string given = $"{FocusName(target.Key)} → {next}";
             FocusWrite(player, target.Key, next);
