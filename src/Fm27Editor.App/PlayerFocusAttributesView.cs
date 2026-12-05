@@ -571,7 +571,8 @@ public sealed partial class MainWindow
             if (DateOnly.TryParseExact(target.LastDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
                 && today.DayNumber - last.DayNumber < Math.Max(1, target.Days)) continue;
             int next = value < goal ? value + 1 : value - 1;
-            // Ordinary attributes are only ever lowered here; the recommended CA that frees goes to the plan to spend.
+            // Ordinary attributes are only ever lowered here, and CA drops by what the point was worth (the fall in
+            // recommended CA), so PA has that much more room; the game grows CA back and the plan banks it as usual.
             bool frees = !IsFreeKey(target.Key);
             if (frees && next > value) continue;
             int before = frees ? RcaCalculator.Calculate(player) : 0;
@@ -580,11 +581,17 @@ public sealed partial class MainWindow
             if (frees && backend.Session.Players.Reload(player.Address) is { } lowered && lowered.Id == player.Id)
             {
                 int freed = Math.Max(0, before - RcaCalculator.Calculate(lowered));
-                plan.Saved += freed;
-                player = lowered;
-                if (freed > 0) given += $" (+{freed} CA plana)";
+                int ca = Math.Max(1, lowered.CurrentAbility - freed);
+                if (ca < lowered.CurrentAbility)
+                {
+                    int oldCa = lowered.CurrentAbility;
+                    backend.Edits.Execute("Player", lowered.DisplayName, "Current ability", () => backend.Session.Writer.SetCurrentAbility(lowered, ca));
+                    // CA regrown up to the old level is new room, so the plan must bank it again.
+                    plan.HighestCa = Math.Max(0, plan.HighestCa - (oldCa - ca));
+                    given += $" (CA {oldCa} → {ca})";
+                }
+                player = backend.Session.Players.Reload(player.Address) is { } after && after.Id == player.Id ? after : lowered;
             }
-            target.LastDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             plan.LastGiven = given;
             FocusSay($"Kariyer planı: {player.DisplayName} {given}" + (next == goal ? " (hedefe ulaştı)" : ""));
             changed = true;

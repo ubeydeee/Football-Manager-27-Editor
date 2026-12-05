@@ -1227,8 +1227,8 @@ public sealed partial class MainWindow
         dropBody.Children.Add(FocusRow(dropPick, FocusLabel("Hedef"), dropTarget, FocusLabel("kaç günde bir"), dropDays, addDrop));
         dropBody.Children.Add(dropList);
         dropBody.Children.Add(FocusRow(removeDrop));
-        dropBody.Children.Add(DevText("Gereksiz bir özellik takviminde birer puan düşer; her puanın açtığı CA (listede +1 ≈ X CA) plana birikir ve plan onu sıradaki adımlara harcar. PA değişmez.", 11.5, UiKit.TextMuted));
-        detail.Children.Add(DevCard("Özellik düşürme (yer açar)", dropBody));
+        dropBody.Children.Add(DevText("Gereksiz bir özellik takviminde birer puan düşer ve CA o puanın değeri kadar (listede +1 ≈ X CA) düşer; PA'ya o kadar yer açılır. Oyun CA'yı yeniden büyüttükçe plan onu sıradaki adımlara harcar. PA değişmez.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Özellik düşürme (CA düşer, yer açılır)", dropBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
