@@ -515,6 +515,10 @@ public sealed partial class MainWindow
         var positionTarget = new TextBox { Text = "20", Width = 60 };
         var positionDays = new TextBox { Text = "15", Width = 56 };
         var positionList = new ListBox { Height = 110, Background = UiKit.SurfaceAlt };
+        var dropPick = new ComboBox { Width = 260, MaxDropDownHeight = 420 };
+        var dropTarget = new TextBox { Text = "1", Width = 60 };
+        var dropDays = new TextBox { Text = "7", Width = 56 };
+        var dropList = new ListBox { Height = 110, Background = UiKit.SurfaceAlt };
         ToolTip.SetTip(hiddenTarget, "Değer bu sayıya kadar yükselir ya da düşer.");
         ToolTip.SetTip(hiddenDays, "Kaç oyun gününde bir 1 puan.");
         ToolTip.SetTip(positionTarget, "20 = Usta (Natural).");
@@ -911,19 +915,26 @@ public sealed partial class MainWindow
         void FillTargets(PlayerRecord p, FocusPlan plan)
         {
             if (MigrateTargets(plan)) SaveFocus();
-            int h = hiddenPick.SelectedIndex, m = positionPick.SelectedIndex;
+            int h = hiddenPick.SelectedIndex, m = positionPick.SelectedIndex, d = dropPick.SelectedIndex;
+            dropPick.ItemsSource = PlanStats().Where(x => x.Key.StartsWith("A:", StringComparison.Ordinal) && FocusValue(p, x.Key) > 1)
+                .Select(x => new FocusChoice(x.Key, $"{x.Name}   [{FocusValue(p, x.Key)}]   {CostText(FocusCost(p, x.Key))}")).ToList();
+            dropPick.SelectedIndex = d;
             hiddenPick.ItemsSource = DevHidden.Select(k => new FocusChoice(k, $"{FocusName(k)}   [{FocusValue(p, k)}]")).ToList();
             hiddenPick.SelectedIndex = h;
             var positionKeys = FocusStats.Where(x => x.Key.StartsWith("M:", StringComparison.Ordinal)).ToList();
             positionPick.ItemsSource = positionKeys.Select(x => new FocusChoice(x.Key, $"{x.Name.Replace("Mevki: ", "")}   [{FocusValue(p, x.Key)}]")).ToList();
             positionPick.SelectedIndex = m;
-            hiddenList.ItemsSource = plan.Targets.Where(t => !t.Key.StartsWith("M:", StringComparison.Ordinal)).Select(t => TargetLine(p, t)).ToList();
+            hiddenList.ItemsSource = plan.Targets.Where(t => TargetGroup(t.Key) == 0).Select(t => TargetLine(p, t)).ToList();
+            dropList.ItemsSource = plan.Targets.Where(t => TargetGroup(t.Key) == 2).Select(t => TargetLine(p, t)).ToList();
             positionList.ItemsSource = plan.Targets.Where(t => t.Key.StartsWith("M:", StringComparison.Ordinal)).Select(t => TargetLine(p, t)).ToList();
         }
+        // 0 hidden/personality, 1 position, 2 lowering an ordinary attribute.
+        static int TargetGroup(string key) => key.StartsWith("M:", StringComparison.Ordinal) ? 1 : IsFreeKey(key) ? 0 : 2;
         void AddTarget(ComboBox pick, TextBox targetBox, TextBox daysBox)
         {
             if (Plan() is not { } plan || selected is null || pick.SelectedItem is not FocusChoice c) { FocusSay("Önce listeden seç."); return; }
             if (!int.TryParse((targetBox.Text ?? "").Trim(), out int goal) || goal < 1 || goal > 20) { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
+            if (TargetGroup(c.Key) == 2 && goal >= FocusValue(selected, c.Key)) { FocusSay("Düşürme hedefi şu anki değerden küçük olmalı; artırmak için plana adım ekle."); return; }
             if (!int.TryParse((daysBox.Text ?? "").Trim(), out int days) || days < 1 || days > 365) { FocusSay("Gün aralığı 1 ile 365 arasında olmalı."); return; }
             var existing = plan.Targets.FirstOrDefault(t => t.Key == c.Key);
             if (existing is null) plan.Targets.Add(new FocusTarget { Key = c.Key, Target = goal, Days = days });
@@ -931,18 +942,20 @@ public sealed partial class MainWindow
             Changed();
             FocusSay($"{FocusName(c.Key)}: {days} günde bir 1 puan, {goal}'e kadar." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas."));
         }
-        void RemoveTarget(ListBox list, bool positions)
+        void RemoveTarget(ListBox list, int group)
         {
             if (Plan() is not { } plan) return;
-            var own = plan.Targets.Where(t => t.Key.StartsWith("M:", StringComparison.Ordinal) == positions).ToList();
+            var own = plan.Targets.Where(t => TargetGroup(t.Key) == group).ToList();
             if (list.SelectedIndex < 0 || list.SelectedIndex >= own.Count) { FocusSay("Önce listeden bir hedef seç."); return; }
             plan.Targets.Remove(own[list.SelectedIndex]);
             Changed();
         }
         var addHidden = FocusButton("Ekle / güncelle", () => AddTarget(hiddenPick, hiddenTarget, hiddenDays));
-        var removeHidden = FocusButton("Seçileni sil", () => RemoveTarget(hiddenList, false));
+        var removeHidden = FocusButton("Seçileni sil", () => RemoveTarget(hiddenList, 0));
+        var addDrop = FocusButton("Ekle / güncelle", () => AddTarget(dropPick, dropTarget, dropDays));
+        var removeDrop = FocusButton("Seçileni sil", () => RemoveTarget(dropList, 2));
         var addPosition = FocusButton("Ekle / güncelle", () => AddTarget(positionPick, positionTarget, positionDays));
-        var removePosition = FocusButton("Seçileni sil", () => RemoveTarget(positionList, true));
+        var removePosition = FocusButton("Seçileni sil", () => RemoveTarget(positionList, 1));
 
         var makeRolePlan = FocusButton("Bu role göre plan oluştur", () =>
         {
@@ -1210,6 +1223,12 @@ public sealed partial class MainWindow
         positionBody.Children.Add(FocusRow(removePosition));
         positionBody.Children.Add(DevText("Oyuncu seçtiğin mevkide yavaş yavaş ustalaşır (20 = Usta). CA harcamaz, plandaki diğer adımları beklemez.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Yeni mevki öğrenme (CA harcamaz)", positionBody));
+        var dropBody = new StackPanel { Spacing = 8 };
+        dropBody.Children.Add(FocusRow(dropPick, FocusLabel("Hedef"), dropTarget, FocusLabel("kaç günde bir"), dropDays, addDrop));
+        dropBody.Children.Add(dropList);
+        dropBody.Children.Add(FocusRow(removeDrop));
+        dropBody.Children.Add(DevText("Gereksiz bir özellik takviminde birer puan düşer; her puanın açtığı CA (listede +1 ≈ X CA) plana birikir ve plan onu sıradaki adımlara harcar. PA değişmez.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Özellik düşürme (yer açar)", dropBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));

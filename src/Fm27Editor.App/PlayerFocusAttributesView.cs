@@ -571,10 +571,22 @@ public sealed partial class MainWindow
             if (DateOnly.TryParseExact(target.LastDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
                 && today.DayNumber - last.DayNumber < Math.Max(1, target.Days)) continue;
             int next = value < goal ? value + 1 : value - 1;
+            // Ordinary attributes are only ever lowered here; the recommended CA that frees goes to the plan to spend.
+            bool frees = !IsFreeKey(target.Key);
+            if (frees && next > value) continue;
+            int before = frees ? RcaCalculator.Calculate(player) : 0;
+            string given = $"{FocusName(target.Key)} → {next}";
             FocusWrite(player, target.Key, next);
+            if (frees && backend.Session.Players.Reload(player.Address) is { } lowered && lowered.Id == player.Id)
+            {
+                int freed = Math.Max(0, before - RcaCalculator.Calculate(lowered));
+                plan.Saved += freed;
+                player = lowered;
+                if (freed > 0) given += $" (+{freed} CA plana)";
+            }
             target.LastDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            plan.LastGiven = $"{FocusName(target.Key)} → {next}";
-            FocusSay($"Kariyer planı: {player.DisplayName} {FocusName(target.Key)} {value} → {next}" + (next == goal ? " (hedefe ulaştı)" : ""));
+            plan.LastGiven = given;
+            FocusSay($"Kariyer planı: {player.DisplayName} {given}" + (next == goal ? " (hedefe ulaştı)" : ""));
             changed = true;
         }
         return changed;
