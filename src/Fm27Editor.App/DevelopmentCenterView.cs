@@ -983,6 +983,19 @@ public sealed partial class MainWindow
             Changed();
             FocusSay($"{FocusName(chosen.Key)}: " + (run ? "düşürme başladı." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas.") : "düşürme durdu."));
         }
+        void RunAllDrops(int group, bool run)
+        {
+            if (Plan() is not { } plan) return;
+            var own = plan.Targets.Where(t => TargetGroup(t) == group).ToList();
+            if (own.Count == 0) { FocusSay("Listede hedef yok."); return; }
+            foreach (var t in own) t.Running = run;
+            Changed();
+            FocusSay($"{own.Count} hedef " + (run ? "başladı." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas.") : "durdu."));
+        }
+        var startAllDrop = FocusButton("Tümünü başlat", () => RunAllDrops(2, true));
+        var stopAllDrop = FocusButton("Tümünü durdur", () => RunAllDrops(2, false));
+        var startAllMdrop = FocusButton("Tümünü başlat", () => RunAllDrops(3, true));
+        var stopAllMdrop = FocusButton("Tümünü durdur", () => RunAllDrops(3, false));
         var startDrop = FocusButton("Seçileni başlat", () => RunDrop(dropList, 2, true));
         var stopDrop = FocusButton("Seçileni durdur", () => RunDrop(dropList, 2, false));
         var startMdrop = FocusButton("Seçileni başlat", () => RunDrop(mdropList, 3, true));
@@ -1259,13 +1272,13 @@ public sealed partial class MainWindow
         var dropBody = new StackPanel { Spacing = 8 };
         dropBody.Children.Add(FocusRow(dropPick, FocusLabel("Hedef"), dropTarget, FocusLabel("kaç günde bir"), dropDays, addDrop));
         dropBody.Children.Add(dropList);
-        dropBody.Children.Add(FocusRow(startDrop, stopDrop, removeDrop));
+        dropBody.Children.Add(FocusRow(startDrop, stopDrop, removeDrop, startAllDrop, stopAllDrop));
         dropBody.Children.Add(DevText("Hedef eklenince durur; sen Seçileni başlat deyince takviminde birer puan düşer ve CA o puanın değeri kadar düşer (koruma beklerken CA aynı kalır, aradaki fark kapanır). Liste en çok yer açandan başlar. PA değişmez.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Özellik düşürme (CA düşer, yer açılır)", dropBody));
         var mdropBody = new StackPanel { Spacing = 8 };
         mdropBody.Children.Add(FocusRow(mdropPick, FocusLabel("Hedef"), mdropTarget, FocusLabel("kaç günde bir"), mdropDays, addMdrop));
         mdropBody.Children.Add(mdropList);
-        mdropBody.Children.Add(FocusRow(startMdrop, stopMdrop, removeMdrop));
+        mdropBody.Children.Add(FocusRow(startMdrop, stopMdrop, removeMdrop, startAllMdrop, stopAllMdrop));
         mdropBody.Children.Add(DevText("Gereksiz bir mevki aynı şekilde düşer. Oyun çok yönlülüğü ücretlendirdiği için uzak hattaki mevkiler (stoperde forvet gibi) en çok yeri açar.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Mevki düşürme (CA düşer, yer açılır)", mdropBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
