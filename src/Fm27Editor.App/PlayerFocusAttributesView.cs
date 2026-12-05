@@ -91,6 +91,10 @@ public sealed partial class MainWindow
         public string AutoYouthSpeed { get; set; } = "2";
         public bool Traits { get; set; } = true;
         public int TraitDays { get; set; } = 45;
+        // When the next step would put the recommended CA above PA, raise PA (to at most AutoPaMax) so the game can keep
+        // raising CA and the plan does not stall short of its end.
+        public bool AutoPa { get; set; }
+        public int AutoPaMax { get; set; } = 300;
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";
         public bool BriefingOnLoad { get; set; } = true;
@@ -631,6 +635,23 @@ public sealed partial class MainWindow
             double cost = StepCost(fresh, step);
             if (plan.Saved + 1e-9 < cost) { note = $"Sıradaki adım için {cost:0.0} CA gerekiyor"; break; }
             int recommended = RcaCalculator.Calculate(fresh);
+            // The game never lifts CA above PA. A step that would put the recommended CA above PA can never be paid back,
+            // so the plan stalls; raise PA first when allowed, else stop with the reason.
+            double after = recommended + (FocusCost(fresh, step.Key) is var c && c > 0 ? c : 0);
+            if (after > fresh.PotentialAbility)
+            {
+                int wanted = Math.Min(Math.Clamp(settings.AutoPaMax, 1, PlayerWriter.MaxAbility), (int)Math.Ceiling(after) + 5);
+                if (!settings.AutoPa || wanted <= fresh.PotentialAbility)
+                {
+                    note = $"PA sınırı: bu adımla önerilen CA {after:0} olur, PA {fresh.PotentialAbility}. PA'yı artırınca devam eder.";
+                    break;
+                }
+                int oldPa = fresh.PotentialAbility;
+                backend.Edits.Execute("Player", fresh.DisplayName, "Potential ability", () => session.Writer.SetPotentialAbility(fresh, wanted));
+                FocusSay($"Kariyer planı: {fresh.DisplayName} PA {oldPa} → {wanted} (plan devam etsin diye)");
+                changed = true;
+                continue;
+            }
             if (settings.Guard > 0 && recommended - fresh.CurrentAbility >= settings.Guard)
             {
                 note = $"Koruma: önerilen CA {recommended}, CA {fresh.CurrentAbility}. Oyun dengeleyene kadar bekliyor.";

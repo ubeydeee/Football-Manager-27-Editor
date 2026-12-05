@@ -664,7 +664,10 @@ public sealed partial class MainWindow
             planValues = new Dictionary<string, int>();
             var estimate = EstimateSteps(p, plan.Steps, plan.Done, planValues);
             planNeed = Math.Max(0, estimate.Sum(e => e.Cost) - plan.Saved);
-            planLeft = Math.Max(0, left);
+            // Room for the plan is PA minus the higher of CA and the recommended CA: once the attributes are worth more
+            // than PA, the game cannot raise CA to match and the plan stalls.
+            int rcaNow = RcaCalculator.Calculate(p);
+            planLeft = Math.Max(0, p.PotentialAbility - Math.Max(p.CurrentAbility, rcaNow));
             double free = planLeft - planNeed;
             budget.Text = plan.Steps.Count == 0 ? $"PA'ya kalan {planLeft} CA. Plan boş." :
                 $"Planın kalan ihtiyacı ≈ {planNeed:0.0} CA  ·  PA'ya kalan {planLeft} CA  ·  " +
@@ -1180,7 +1183,21 @@ public sealed partial class MainWindow
         });
         var paDown = FocusButton("PA -10", () => SetSelectedPa(pa => pa - 10));
         var paUp = FocusButton("PA +10", () => SetSelectedPa(pa => pa + 10));
-        detail.Children.Add(DevCard("PA ayarla", FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa, paDown, paUp)));
+        var settingsNow = Store().Settings;
+        var autoPa = new CheckBox { Content = "Plan PA'yı aşacaksa PA'yı kendiliğinden artır, en fazla", IsChecked = settingsNow.AutoPa };
+        var autoPaMax = new TextBox { Width = 64, Text = settingsNow.AutoPaMax.ToString(CultureInfo.InvariantCulture) };
+        void SaveAutoPa()
+        {
+            settingsNow.AutoPa = autoPa.IsChecked == true;
+            if (int.TryParse(autoPaMax.Text, out int max) && max is >= 1 and <= PlayerWriter.MaxAbility) settingsNow.AutoPaMax = max;
+            SaveFocus();
+        }
+        autoPa.IsCheckedChanged += (_, _) => SaveAutoPa();
+        autoPaMax.LostFocus += (_, _) => SaveAutoPa();
+        var paBody = new StackPanel { Spacing = 8 };
+        paBody.Children.Add(FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa, paDown, paUp));
+        paBody.Children.Add(FocusRow(autoPa, autoPaMax));
+        detail.Children.Add(DevCard("PA ayarla", paBody));
         var hiddenBody = new StackPanel { Spacing = 8 };
         hiddenBody.Children.Add(FocusRow(hiddenPick, FocusLabel("Hedef"), hiddenTarget, FocusLabel("kaç günde bir"), hiddenDays, addHidden));
         hiddenBody.Children.Add(hiddenList);
