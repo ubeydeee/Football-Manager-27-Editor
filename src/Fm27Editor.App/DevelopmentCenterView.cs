@@ -1232,7 +1232,7 @@ public sealed partial class MainWindow
         dropBody.Children.Add(FocusRow(dropPick, FocusLabel("Hedef"), dropTarget, FocusLabel("kaç günde bir"), dropDays, addDrop));
         dropBody.Children.Add(dropList);
         dropBody.Children.Add(FocusRow(removeDrop));
-        dropBody.Children.Add(DevText("Gereksiz bir özellik ya da mevki takviminde birer puan düşer ve CA o puanın değeri kadar düşer; PA'ya o kadar yer açılır. Liste en çok yer açandan başlar: uzak hattaki mevkiler (stoperde forvet gibi) çok yönlülük ücreti yüzünden en çok yeri açar. Oyun CA'yı yeniden büyüttükçe plan onu sıradaki adımlara harcar. PA değişmez.", 11.5, UiKit.TextMuted));
+        dropBody.Children.Add(DevText("Plan tıkanınca (koruma, PA sınırı ya da CA PA'ya ulaştığında) gereksiz bir özellik ya da mevki takviminde birer puan düşer ve CA o puanın değeri kadar düşer; PA'ya o kadar yer açılır. Liste en çok yer açandan başlar: uzak hattaki mevkiler (stoperde forvet gibi) çok yönlülük ücreti yüzünden en çok yeri açar. Oyun CA'yı yeniden büyüttükçe plan onu sıradaki adımlara harcar. PA değişmez.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Özellik ve mevki düşürme (CA düşer, yer açılır)", dropBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));

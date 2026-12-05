@@ -585,8 +585,14 @@ public sealed partial class MainWindow
     /// Moves each free target one point towards its value when its spacing in game days has passed. Hidden attributes,
     /// personality and position familiarity are given without paying from the saved CA. Returns true when the plan changed.
     /// </summary>
-    bool FocusTargets(PlayerRecord player, FocusPlan plan)
+    /// <param name="note">This round's plan note: lowering targets wait until the plan is stuck.</param>
+    bool FocusTargets(PlayerRecord player, FocusPlan plan, string note = "")
     {
+        // Lowering targets only run once the plan cannot go on by itself: the guard is holding it, the next step would
+        // put the recommended CA above PA, or CA has reached PA with steps left.
+        bool stuck = plan.Done < plan.Steps.Count
+            && (note.StartsWith("Koruma", StringComparison.Ordinal) || note.StartsWith("PA sınırı", StringComparison.Ordinal)
+                || player.CurrentAbility >= player.PotentialAbility);
         bool changed = MigrateTargets(plan);
         if (plan.Targets.Count == 0 || backend.Session.ReadGameDate() is not { } today) return changed;
         foreach (var target in plan.Targets)
@@ -600,7 +606,7 @@ public sealed partial class MainWindow
             // Ordinary attributes are only ever lowered here, and CA drops by what the point was worth (the fall in
             // recommended CA), so PA has that much more room; the game grows CA back and the plan banks it as usual.
             bool frees = target.Drop || !IsFreeKey(target.Key);
-            if (frees && next > value) continue;
+            if (frees && (next > value || !stuck)) continue;
             int before = frees ? RcaCalculator.Calculate(player) : 0;
             string given = $"{FocusName(target.Key)} → {next}";
             FocusWrite(player, target.Key, next);
@@ -713,7 +719,7 @@ public sealed partial class MainWindow
         changed |= FocusTrait(now, plan);
         if (session.Players.Reload(address) is { } latest && latest.Id == id)
         {
-            changed |= FocusTargets(latest, plan);
+            changed |= FocusTargets(latest, plan, note);
             if (session.ReadGameDate() is { } snapDay) changed |= FocusSnapshot(latest, plan, snapDay);
         }
         if (note != plan.Note)
