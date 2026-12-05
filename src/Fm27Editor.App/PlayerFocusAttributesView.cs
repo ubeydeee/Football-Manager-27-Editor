@@ -593,6 +593,8 @@ public sealed partial class MainWindow
         bool stuck = plan.Done < plan.Steps.Count
             && (note.StartsWith("Koruma", StringComparison.Ordinal) || note.StartsWith("PA sınırı", StringComparison.Ordinal)
                 || player.CurrentAbility >= player.PotentialAbility);
+        // Held by the guard, the attributes are already worth more than CA: lowering one closes that gap, so CA stays.
+        bool guardHeld = note.StartsWith("Koruma", StringComparison.Ordinal);
         bool changed = MigrateTargets(plan);
         if (plan.Targets.Count == 0 || backend.Session.ReadGameDate() is not { } today) return changed;
         foreach (var target in plan.Targets)
@@ -613,7 +615,7 @@ public sealed partial class MainWindow
             if (frees && backend.Session.Players.Reload(player.Address) is { } lowered && lowered.Id == player.Id)
             {
                 int freed = Math.Max(0, before - RcaCalculator.Calculate(lowered));
-                int ca = Math.Max(1, lowered.CurrentAbility - freed);
+                int ca = guardHeld ? lowered.CurrentAbility : Math.Max(1, lowered.CurrentAbility - freed);
                 if (ca < lowered.CurrentAbility)
                 {
                     int oldCa = lowered.CurrentAbility;
