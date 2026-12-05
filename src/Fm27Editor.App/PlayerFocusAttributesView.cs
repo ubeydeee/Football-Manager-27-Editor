@@ -103,6 +103,8 @@ public sealed partial class MainWindow
         // While a plan has steps left, attributes the game raises by itself go back and the CA it grew is spent by the
         // plan instead, so only the plan decides where development goes.
         public bool PlanOnly { get; set; } = true;
+        // Our first team's Tactical Understanding rises are multiplied by this each game day (1 = off).
+        public double TacticSpeed { get; set; } = 1;
         public int AutoPaMax { get; set; } = 200;
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";
@@ -462,6 +464,9 @@ public sealed partial class MainWindow
                 catch (Exception ex) { FocusSay($"Kariyer planı: {UserMessage.For(ex)}"); }
             }
             if (++focusTicks % 20 == 0) FocusAgeRule();
+            if (focusTicks % 5 == 0)
+                try { TacticSpeedTick(); }
+                catch (Exception ex) { FocusSay($"Taktiksel anlayış: {UserMessage.For(ex)}"); }
             if (changed) { SaveFocus(); RefreshFocusWindows(); }
             focusLastError = null;
         }
@@ -1129,6 +1134,7 @@ public sealed partial class MainWindow
     {
         var s = Store().Settings;
         var autoResume = new CheckBox { Content = "Kariyer yüklenince planlar otomatik devam etsin", IsChecked = s.AutoResume };
+        var tacticSpeed = new TextBox { Width = 60, Text = s.TacticSpeed.ToString("0.#", CultureInfo.InvariantCulture) };
         var planOnlyBox = new CheckBox { Content = "Plan sürerken gelişimi sadece plan yönetsin (oyunun kendi artırdığı özellikler geri alınır, CA plana harcanır)", IsChecked = s.PlanOnly };
         var openCenter = new CheckBox { Content = "Load Game sonrası Gelişim Merkezi'ni aç", IsChecked = s.OpenCenterOnLoad };
         var guard = new TextBox { Text = s.Guard.ToString(CultureInfo.InvariantCulture), Width = 70 };
@@ -1165,6 +1171,9 @@ public sealed partial class MainWindow
             if (ParseSpeed(speedText) is not { } sp || sp != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(sp)) { FocusSay("Yaş sınırından sonraki hız 1 ile 20 arasında olmalı."); return; }
             s.AutoResume = autoResume.IsChecked == true;
             s.PlanOnly = planOnlyBox.IsChecked == true;
+            if (!double.TryParse((tacticSpeed.Text ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double ts) || ts < 1 || ts > 20)
+            { FocusSay("Taktiksel anlayış hızı 1 ile 20 arasında olmalı."); return; }
+            s.TacticSpeed = ts;
             s.OpenCenterOnLoad = openCenter.IsChecked == true;
             s.Guard = g; s.MinAutoCa = min; s.NoRcaCa = nr;
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
@@ -1183,6 +1192,7 @@ public sealed partial class MainWindow
         content.Children.Add(autoResume);
         content.Children.Add(openCenter);
         content.Children.Add(planOnlyBox);
+        content.Children.Add(FocusRow(FocusLabel("Takımın taktiksel anlayış artış hızı (1 = normal, en fazla 20)"), tacticSpeed));
         content.Children.Add(FocusRow(FocusLabel("Geri çekme koruması: önerilen CA, CA'yı bu kadar geçerse bekle (0 = kapalı)"), guard));
         content.Children.Add(FocusRow(FocusLabel("Otomatik maliyette en düşük CA"), minAuto));
         content.Children.Add(FocusRow(FocusLabel("CA'ya etkisi olmayan özellikler (gizli, karakter) için CA"), noRca));
