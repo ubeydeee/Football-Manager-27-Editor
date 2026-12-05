@@ -562,8 +562,8 @@ public static class PlayerFields
     static IReadOnlyList<FieldDescriptor<PlayerRecord>> Create()
     {
         var fields = new List<FieldDescriptor<PlayerRecord>> {
-            new("CA", "CA", "Ability", FieldKind.Int, 1, 200, p => p.CurrentAbility, (w,p,v) => w.SetCurrentAbility(p,v)),
-            new("PA", "PA", "Ability", FieldKind.Int, 1, 200, p => p.PotentialAbility, (w,p,v) => w.SetPotentialAbility(p,v)),
+            new("CA", "CA", "Ability", FieldKind.Int, 1, PlayerWriter.MaxAbility, p => p.CurrentAbility, (w,p,v) => w.SetCurrentAbility(p,v)),
+            new("PA", "PA", "Ability", FieldKind.Int, 1, PlayerWriter.MaxAbility, p => p.PotentialAbility, (w,p,v) => w.SetPotentialAbility(p,v)),
             new("HomeReputation", "Home", "Reputation", FieldKind.Int, 0, 10000, p => p.HomeReputation, (w,p,v) => w.SetReputation(p,Reputation.Home,v)),
             new("CurrentReputation", "Current", "Reputation", FieldKind.Int, 0, 10000, p => p.CurrentReputation, (w,p,v) => w.SetReputation(p,Reputation.Current,v)),
             new("WorldReputation", "World", "Reputation", FieldKind.Int, 0, 10000, p => p.WorldReputation, (w,p,v) => w.SetReputation(p,Reputation.World,v)),
