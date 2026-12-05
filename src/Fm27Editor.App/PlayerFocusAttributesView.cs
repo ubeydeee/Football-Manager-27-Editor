@@ -609,6 +609,7 @@ public sealed partial class MainWindow
             int before = frees ? RcaCalculator.Calculate(player) : 0;
             string given = $"{FocusName(target.Key)} → {next}";
             FocusWrite(player, target.Key, next);
+            target.LastDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             if (frees && backend.Session.Players.Reload(player.Address) is { } lowered && lowered.Id == player.Id)
             {
                 int freed = Math.Max(0, before - RcaCalculator.Calculate(lowered));
