@@ -329,7 +329,9 @@ public sealed partial class MainWindow
     {
         if (!key.StartsWith("A:", StringComparison.Ordinal)) return -1;
         var attribute = Enum.Parse<PlayerAttribute>(key[2..]);
-        return Array.IndexOf(RcaCalculator.AttributeOrder, attribute) < 0 ? -1 : (int)attribute;
+        // The feet count too: the game charges CA for each foot below its best (a weaker weak foot is cheaper).
+        return Array.IndexOf(RcaCalculator.AttributeOrder, attribute) < 0 && attribute is not (PlayerAttribute.LeftFoot or PlayerAttribute.RightFoot)
+            ? -1 : (int)attribute;
     }
 
     /// <summary>
