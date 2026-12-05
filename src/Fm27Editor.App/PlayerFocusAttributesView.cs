@@ -51,6 +51,8 @@ public sealed partial class MainWindow
         public string LastDate { get; set; } = "";
         public string LastGiven { get; set; } = "";
         public string Note { get; set; } = "";
+        // Attribute values (A: keys) after the plan's own last change; the game's own rises above them are taken back.
+        public Dictionary<string, int> Locked { get; set; } = [];
         // "yyyy-MM-dd|CA" once per game day while the plan runs; used for the finish estimate and the chart.
         public List<string> History { get; set; } = [];
         public List<int> TraitsGiven { get; set; } = [];
@@ -98,6 +100,9 @@ public sealed partial class MainWindow
         // When the next step would put the recommended CA above PA, raise PA (to at most AutoPaMax) so the game can keep
         // raising CA and the plan does not stall short of its end.
         public bool AutoPa { get; set; }
+        // While a plan has steps left, attributes the game raises by itself go back and the CA it grew is spent by the
+        // plan instead, so only the plan decides where development goes.
+        public bool PlanOnly { get; set; } = true;
         public int AutoPaMax { get; set; } = 200;
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";
@@ -672,6 +677,20 @@ public sealed partial class MainWindow
         }
 
         var settings = Store().Settings;
+        bool planOnly = settings.PlanOnly && plan.Done < plan.Steps.Count;
+        if (planOnly && plan.Locked.Count > 0)
+        {
+            // Take back what the game raised by itself since the plan's last change; CA stays, so the plan spends it.
+            int taken = 0;
+            foreach (var (key, locked) in plan.Locked.ToList())
+            {
+                if (session.Players.Reload(address) is not { } cur || cur.Id != id) break;
+                if (FocusValue(cur, key) <= locked) continue;
+                FocusWrite(cur, key, locked);
+                taken++;
+            }
+            if (taken > 0) changed = true;
+        }
         string note = "";
         for (int guard = 0; guard < 60 && plan.Done < plan.Steps.Count; guard++)
         {
@@ -720,6 +739,11 @@ public sealed partial class MainWindow
         if (session.Players.Reload(address) is { } latest && latest.Id == id)
         {
             changed |= FocusTargets(latest, plan, note);
+            // The plan's own writes and drops are the new baseline.
+            if (planOnly && session.Players.Reload(address) is { } locking && locking.Id == id)
+                plan.Locked = FocusStats.Where(x => x.Key.StartsWith("A:", StringComparison.Ordinal) && !DevHidden.Contains(x.Key))
+                    .ToDictionary(x => x.Key, x => FocusValue(locking, x.Key));
+            else if (!planOnly && plan.Locked.Count > 0) plan.Locked.Clear();
             if (session.ReadGameDate() is { } snapDay) changed |= FocusSnapshot(latest, plan, snapDay);
         }
         if (note != plan.Note)
@@ -1052,6 +1076,7 @@ public sealed partial class MainWindow
     {
         var s = Store().Settings;
         var autoResume = new CheckBox { Content = "Kariyer yüklenince planlar otomatik devam etsin", IsChecked = s.AutoResume };
+        var planOnlyBox = new CheckBox { Content = "Plan sürerken gelişimi sadece plan yönetsin (oyunun kendi artırdığı özellikler geri alınır, CA plana harcanır)", IsChecked = s.PlanOnly };
         var openCenter = new CheckBox { Content = "Load Game sonrası Gelişim Merkezi'ni aç", IsChecked = s.OpenCenterOnLoad };
         var guard = new TextBox { Text = s.Guard.ToString(CultureInfo.InvariantCulture), Width = 70 };
         var minAuto = new TextBox { Text = s.MinAutoCa.ToString(CultureInfo.InvariantCulture), Width = 70 };
@@ -1086,6 +1111,7 @@ public sealed partial class MainWindow
             var speedText = oldSpeed.Text?.Trim() ?? "1";
             if (ParseSpeed(speedText) is not { } sp || sp != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(sp)) { FocusSay("Yaş sınırından sonraki hız 1 ile 20 arasında olmalı."); return; }
             s.AutoResume = autoResume.IsChecked == true;
+            s.PlanOnly = planOnlyBox.IsChecked == true;
             s.OpenCenterOnLoad = openCenter.IsChecked == true;
             s.Guard = g; s.MinAutoCa = min; s.NoRcaCa = nr;
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
@@ -1103,6 +1129,7 @@ public sealed partial class MainWindow
         var content = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         content.Children.Add(autoResume);
         content.Children.Add(openCenter);
+        content.Children.Add(planOnlyBox);
         content.Children.Add(FocusRow(FocusLabel("Geri çekme koruması: önerilen CA, CA'yı bu kadar geçerse bekle (0 = kapalı)"), guard));
         content.Children.Add(FocusRow(FocusLabel("Otomatik maliyette en düşük CA"), minAuto));
         content.Children.Add(FocusRow(FocusLabel("CA'ya etkisi olmayan özellikler (gizli, karakter) için CA"), noRca));
