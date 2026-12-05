@@ -1172,8 +1172,8 @@ public sealed partial class MainWindow
         metaBody.Children.Add(FocusRow(FocusLabel("Hedef"), metaGoal, metaFirst, makeMetaPlan));
         metaBody.Children.Add(DevText("Her meta özellik hedefe kadar tek adım olarak eklenir; özellik başına +4 gibi bir sınır yoktur, Güç de 20'ye kadar gider. Puanlar diğer adımlar gibi oyuncunun kazandığı CA'yla verilir; PA'ya ulaşınca durur. Liste FM24'e kadarki topluluk testlerine dayanır, FM27'de henüz ölçülmedi.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Meta gelişim", metaBody));
-        var paNewBox = new TextBox { Width = 64, Watermark = "1-500" };
-        // Writes the selected player's PA from its current value (a typed value or a step), clamped to 1-500.
+        var paNewBox = new TextBox { Width = 64, Watermark = "1-200" };
+        // Writes the selected player's PA from its current value (a typed value or a step), clamped to 1-200.
         void SetSelectedPa(Func<int, int> next)
         {
             if (selected is null) { FocusSay("Önce bir oyuncu seç."); return; }

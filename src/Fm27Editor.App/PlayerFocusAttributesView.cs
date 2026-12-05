@@ -94,7 +94,7 @@ public sealed partial class MainWindow
         // When the next step would put the recommended CA above PA, raise PA (to at most AutoPaMax) so the game can keep
         // raising CA and the plan does not stall short of its end.
         public bool AutoPa { get; set; }
-        public int AutoPaMax { get; set; } = 300;
+        public int AutoPaMax { get; set; } = 200;
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";
         public bool BriefingOnLoad { get; set; } = true;

@@ -11,7 +11,7 @@ namespace Fm27Editor.App;
 public sealed partial class MainWindow
 {
     /// <summary>Our club's players with tick boxes; the ticked ones go to the bulk plan (template, targets, role or meta).</summary>
-    /// <param name="bulkPa">Pick players and give them all one PA (1-500) instead of opening the bulk plan.</param>
+    /// <param name="bulkPa">Pick players and give them all one PA (1-200) instead of opening the bulk plan.</param>
     void ShowBulkPicker(bool bulkPa = false)
     {
         if (backend.Data is not { } data) { FocusSay("Önce Load Game ile kariyeri yükle."); return; }
@@ -27,10 +27,10 @@ public sealed partial class MainWindow
         var all = FocusButton("Hepsini seç", () => boxes.ForEach(b => b.IsChecked = true));
         var young = FocusButton("21 yaş ve altını seç", () => { for (int i = 0; i < boxes.Count; i++) boxes[i].IsChecked = AgeOf(players[i]) is <= 21; });
         var none = FocusButton("Temizle", () => boxes.ForEach(b => b.IsChecked = false));
-        var paValue = new TextBox { Width = 64, Watermark = "1-500" };
+        var paValue = new TextBox { Width = 64, Watermark = "1-200" };
         var paResult = DevText("", 12.5, UiKit.TextSecondary);
         paResult.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        // Gives every ticked player a PA worked out from his current one (a typed value or a step), clamped to 1-500.
+        // Gives every ticked player a PA worked out from his current one (a typed value or a step), clamped to 1-200.
         void ApplyPa(string title, Func<int, int> target, string done1)
         {
             var chosen = players.Where((_, i) => boxes[i].IsChecked == true).ToList();
