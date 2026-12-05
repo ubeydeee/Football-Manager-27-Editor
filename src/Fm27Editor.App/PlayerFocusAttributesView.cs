@@ -125,6 +125,9 @@ public sealed partial class MainWindow
         public Dictionary<string, List<string>> MyLineups { get; set; } = [];
         // Personel Merkezi: wanted head count per staff job code.
         public Dictionary<int, int> StaffQuota { get; set; } = [];
+        // Development speeds set by hand (bulk menu, speed screen, speed groups): player ID → "multiplier|yyyy-MM-dd"
+        // (game date when set). The game forgets them when a save is loaded; they are set again on the next load.
+        public Dictionary<int, string> Speeds { get; set; } = [];
     }
 
     sealed class FocusShare
@@ -470,9 +473,59 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>Records a development speed set by hand so the next load sets it again (0 or less forgets it).</summary>
+    void RememberSpeed(PlayerRecord player, double multiplier)
+    {
+        if (player.Id is not { } id) return;
+        var store = Store();
+        if (multiplier <= 0) store.Speeds.Remove(id);
+        else
+        {
+            string date = backend.Session.ReadGameDate() is { } d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "";
+            store.Speeds[id] = multiplier.ToString("0.##", CultureInfo.InvariantCulture) + "|" + date;
+        }
+        SaveFocus();
+    }
+
+    /// <summary>Sets the remembered hand-set speeds again after a load. A save dated well before the speed was set is
+    /// most likely another career with the same player, so it is left alone.</summary>
+    async Task FocusRestoreSpeedsAsync(LoadedGameData data)
+    {
+        var store = Store();
+        if (store.Speeds.Count == 0 || !backend.Session.CanWrite) return;
+        var today = backend.Session.ReadGameDate();
+        var byId = new Dictionary<int, PlayerRecord>();
+        foreach (var player in data.Players)
+            if (player.Id is { } id && store.Speeds.ContainsKey(id)) byId.TryAdd(id, player);
+        var accel = backend.Session.AcceleratedDevelopment;
+        int restored = 0;
+        foreach (var (id, text) in store.Speeds.ToList())
+        {
+            if (!byId.TryGetValue(id, out var player)) continue;
+            var parts = text.Split('|');
+            if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double multiplier)
+                || !AcceleratedDevelopment.IsAllowedMultiplier(multiplier)) continue;
+            if (today is { } t && parts.Length > 1 && DateOnly.TryParseExact(parts[1], "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var set) && t < set.AddDays(-7)) continue;
+            if (Math.Abs(accel.MultiplierOf(player) - multiplier) < 1e-9) continue;
+            try
+            {
+                await Task.Run(() => accel.Install());
+                if (!ReferenceEquals(backend.Data, data)) return;
+                backend.Edits.Execute("Player", player.DisplayName, "Development speed", () => accel.Set(player, multiplier));
+                restored++;
+            }
+            catch (Exception ex) { FocusSay($"Gelişim hızı ({player.DisplayName}): {UserMessage.For(ex)}"); }
+        }
+        if (restored > 0) FocusSay($"Gelişim hızı: {restored} oyuncunun hızı yeniden ayarlandı.");
+    }
+
     async Task FocusResumeAsync(LoadedGameData data)
     {
         var store = Store();
+        try { await FocusRestoreSpeedsAsync(data); }
+        catch (Exception ex) { FocusSay($"Gelişim hızı: {UserMessage.For(ex)}"); }
+        if (!ReferenceEquals(backend.Data, data)) return;
         if (!store.Settings.AutoResume) { RefreshFocusWindows(); return; }
         var today = backend.Session.ReadGameDate();
         var wanted = store.Plans.Where(p => p.Value.Active).Select(p => p.Key).ToHashSet();
