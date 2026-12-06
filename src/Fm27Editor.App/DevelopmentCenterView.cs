@@ -657,7 +657,8 @@ public sealed partial class MainWindow
             speedValue.Text = SpeedText(multiplier);
             caBar.Maximum = Math.Max(1, (int)p.PotentialAbility);
             caBar.Value = Math.Min(p.CurrentAbility, p.PotentialAbility);
-            int left = p.PotentialAbility - p.CurrentAbility;
+            // Same room as the plan line: PA minus the higher of CA and the recommended CA.
+            int left = p.PotentialAbility - Math.Max(p.CurrentAbility, recommended);
             caBarText.Text = left > 0 ? $"PA'ya {left} CA kaldı" : "Potansiyelinin tavanında";
 
             string status = DevStatus(id, plan, focusRunning.ContainsKey(id));
