@@ -749,6 +749,14 @@ public sealed partial class MainWindow
             }
             if (taken > 0) changed = true;
         }
+        if (planOnly && session.Players.Reload(address) is { } held && held.Id == id)
+        {
+            // While the plan holds development, whatever CA the attributes do not use is the plan's to spend: the CA the
+            // game grew, the attributes it was about to fill in (taken back above), and gains the speed-up added without
+            // attributes. Counting the gap, not the rises, means nothing is counted twice and nothing is left idle.
+            double gap = Math.Max(0, held.CurrentAbility - RcaCalculator.Calculate(held));
+            if (Math.Abs(gap - plan.Saved) > 0.01) { plan.Saved = gap; changed = true; }
+        }
         string note = "";
         for (int guard = 0; guard < 60 && plan.Done < plan.Steps.Count; guard++)
         {
