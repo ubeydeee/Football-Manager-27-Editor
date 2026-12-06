@@ -53,6 +53,9 @@ public sealed partial class MainWindow
         public string Note { get; set; } = "";
         // Attribute values (A: keys) after the plan's own last change; the game's own rises above them are taken back.
         public Dictionary<string, int> Locked { get; set; } = [];
+        // The same, as stored values (1-100): the game also grows attributes within a displayed point, and that spends CA too.
+        // Replaces Locked, which held displayed values and missed those part-point rises.
+        public Dictionary<string, int> LockedRaw { get; set; } = [];
         // "yyyy-MM-dd|CA" once per game day while the plan runs; used for the finish estimate and the chart.
         public List<string> History { get; set; } = [];
         public List<int> TraitsGiven { get; set; } = [];
@@ -738,15 +741,18 @@ public sealed partial class MainWindow
 
         var settings = Store().Settings;
         bool planOnly = settings.PlanOnly && plan.Done < plan.Steps.Count;
-        if (planOnly && plan.Locked.Count > 0)
+        if (plan.Locked.Count > 0) { plan.Locked.Clear(); changed = true; }
+        if (planOnly && plan.LockedRaw.Count > 0)
         {
-            // Take back what the game raised by itself since the plan's last change; CA stays, so the plan spends it.
+            // Take back what the game raised by itself since the plan's last change, part points included; CA stays, so
+            // the plan spends it.
             int taken = 0;
-            foreach (var (key, locked) in plan.Locked.ToList())
+            foreach (var (key, locked) in plan.LockedRaw.ToList())
             {
                 if (session.Players.Reload(address) is not { } cur || cur.Id != id) break;
-                if (FocusValue(cur, key) <= locked) continue;
-                FocusWrite(cur, key, locked);
+                var attribute = Enum.Parse<PlayerAttribute>(key[2..]);
+                if (cur.Raw(attribute) <= locked) continue;
+                backend.Edits.Execute("Player", cur.DisplayName, "Focus attribute", () => session.Writer.SetAttributeRaw(cur, attribute, (byte)locked));
                 taken++;
             }
             if (taken > 0) changed = true;
@@ -809,9 +815,9 @@ public sealed partial class MainWindow
             changed |= FocusTargets(latest, plan, note);
             // The plan's own writes and drops are the new baseline.
             if (planOnly && session.Players.Reload(address) is { } locking && locking.Id == id)
-                plan.Locked = FocusStats.Where(x => x.Key.StartsWith("A:", StringComparison.Ordinal) && !DevHidden.Contains(x.Key))
-                    .ToDictionary(x => x.Key, x => FocusValue(locking, x.Key));
-            else if (!planOnly && plan.Locked.Count > 0) plan.Locked.Clear();
+                plan.LockedRaw = FocusStats.Where(x => x.Key.StartsWith("A:", StringComparison.Ordinal) && !DevHidden.Contains(x.Key))
+                    .ToDictionary(x => x.Key, x => (int)locking.Raw(Enum.Parse<PlayerAttribute>(x.Key[2..])));
+            else if (!planOnly && plan.LockedRaw.Count > 0) plan.LockedRaw.Clear();
             if (session.ReadGameDate() is { } snapDay) changed |= FocusSnapshot(latest, plan, snapDay);
         }
         if (note != plan.Note)
