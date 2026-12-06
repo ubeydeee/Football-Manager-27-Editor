@@ -48,8 +48,15 @@ public sealed partial class MainWindow
                 }
             paResult.Text = $"{done} oyuncu: {done1}." + (failed.Count > 0 ? $" {failed.Count} oyuncu değişmedi ({string.Join("; ", failed.Take(3))})." : "") + " Continue in FM to see updates.";
         }
-        var paDown = FocusButton("PA -10", () => ApplyPa("Toplu PA -10", pa => pa - 10, "PA 10 azaldı"));
-        var paUp = FocusButton("PA +10", () => ApplyPa("Toplu PA +10", pa => pa + 10, "PA 10 arttı"));
+        var paStep = new TextBox { Width = 48, Text = Math.Clamp(Store().Settings.PaStep, 1, 50).ToString(CultureInfo.InvariantCulture) };
+        int Step()
+        {
+            int step = int.TryParse(paStep.Text, out int v) ? Math.Clamp(v, 1, 50) : 1;
+            if (Store().Settings.PaStep != step) { Store().Settings.PaStep = step; SaveFocus(); }
+            return step;
+        }
+        var paDown = FocusButton("PA -", () => { int st = Step(); ApplyPa($"Toplu PA -{st}", pa => pa - st, $"PA {st} azaldı"); });
+        var paUp = FocusButton("PA +", () => { int st = Step(); ApplyPa($"Toplu PA +{st}", pa => pa + st, $"PA {st} arttı"); });
         var next = FocusButton(bulkPa ? "PA'yı uygula" : "Devam", () =>
         {
             if (!bulkPa)
@@ -65,7 +72,7 @@ public sealed partial class MainWindow
         var content = new DockPanel { Margin = new Thickness(14), LastChildFill = true };
         var top = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
         top.Children.Add(DevText(bulkPa ? "TOPLU PA: OYUNCULARI SEÇ" : "TOPLU PLAN: OYUNCULARI SEÇ", 15, DevPurple, true));
-        if (bulkPa) top.Children.Add(FocusRow(FocusLabel("Yeni PA"), paValue, paDown, paUp));
+        if (bulkPa) top.Children.Add(FocusRow(FocusLabel("Yeni PA"), paValue, FocusLabel("Adım"), paStep, paDown, paUp));
         top.Children.Add(FocusRow(all, young, none, next));
         if (bulkPa) top.Children.Add(paResult);
         DockPanel.SetDock(top, Dock.Top);

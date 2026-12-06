@@ -105,6 +105,8 @@ public sealed partial class MainWindow
         public bool PlanOnly { get; set; } = true;
         // Our first team's Tactical Understanding rises are multiplied by this each game day (1 = off).
         public double TacticSpeed { get; set; } = 1;
+        // Step of the PA - / PA + buttons.
+        public int PaStep { get; set; } = 1;
         public int AutoPaMax { get; set; } = 200;
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";

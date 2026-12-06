@@ -1240,8 +1240,24 @@ public sealed partial class MainWindow
             if (!int.TryParse(paNewBox.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { FocusSay($"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."); return; }
             SetSelectedPa(_ => pa);
         });
-        var paDown = FocusButton("PA -10", () => SetSelectedPa(pa => pa - 10));
-        var paUp = FocusButton("PA +10", () => SetSelectedPa(pa => pa + 10));
+        var paStep = new TextBox { Width = 48, Text = Math.Clamp(Store().Settings.PaStep, 1, 50).ToString(CultureInfo.InvariantCulture) };
+        int Step()
+        {
+            int step = int.TryParse(paStep.Text, out int v) ? Math.Clamp(v, 1, 50) : 1;
+            if (Store().Settings.PaStep != step) { Store().Settings.PaStep = step; SaveFocus(); }
+            return step;
+        }
+        var paDown = FocusButton("PA -", () => { int st = Step(); SetSelectedPa(pa => pa - st); });
+        var paUp = FocusButton("PA +", () => { int st = Step(); SetSelectedPa(pa => pa + st); });
+        // Just enough PA for the plan's remaining steps: CA, or the recommended CA when higher, plus what the steps still
+        // need beyond the banked CA, rounded up.
+        var paFit = FocusButton("Planı bitirecek kadar", () =>
+        {
+            if (selected is null) { FocusSay("Önce bir oyuncu seç."); return; }
+            int need = (int)Math.Ceiling(Math.Max(selected.CurrentAbility, RcaCalculator.Calculate(selected)) + planNeed);
+            if (need <= selected.PotentialAbility) { FocusSay($"{selected.DisplayName}: PA plana zaten yetiyor."); return; }
+            SetSelectedPa(_ => need);
+        });
         var settingsNow = Store().Settings;
         var autoPa = new CheckBox { Content = "Plan PA'yı aşacaksa PA'yı kendiliğinden artır, en fazla", IsChecked = settingsNow.AutoPa };
         var autoPaMax = new TextBox { Width = 64, Text = settingsNow.AutoPaMax.ToString(CultureInfo.InvariantCulture) };
@@ -1254,7 +1270,8 @@ public sealed partial class MainWindow
         autoPa.IsCheckedChanged += (_, _) => SaveAutoPa();
         autoPaMax.LostFocus += (_, _) => SaveAutoPa();
         var paBody = new StackPanel { Spacing = 8 };
-        paBody.Children.Add(FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa, paDown, paUp));
+        paBody.Children.Add(FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa));
+        paBody.Children.Add(FocusRow(FocusLabel("Adım"), paStep, paDown, paUp, paFit));
         paBody.Children.Add(FocusRow(autoPa, autoPaMax));
         detail.Children.Add(DevCard("PA ayarla", paBody));
         var hiddenBody = new StackPanel { Spacing = 8 };
