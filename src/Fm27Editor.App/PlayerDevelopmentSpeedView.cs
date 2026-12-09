@@ -101,6 +101,7 @@ public sealed partial class MainWindow
                     {
                         bool did = false;
                         backend.Edits.Execute("Player", p.DisplayName, "Development speed", () => did = accel.Set(p, multiplier));
+                        RememberSpeed(p, multiplier);
                         if (did) changed++;
                     }
                     catch (Exception ex) { failed.Add($"{p.DisplayName}: {UserMessage.For(ex)}"); }

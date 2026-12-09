@@ -42,4 +42,32 @@ public class StaffRoleScoreTests
     {
         Assert.Equal(0, StaffRoleScore.Score(10, _ => 20));
     }
+
+    // Role order: Manager, AssistantManager, Coach, Physio, Scout, GoalkeepingCoach, FitnessCoach, SetPieceCoach, Chairperson,
+    // DirectorOfFootball, HeadOfYouthDevelopment, LoanManager, DataAnalyst, SportsScientist, TechnicalDirector.
+    static byte[] Roles(int scout, int coach, int manager = 1)
+    {
+        var r = Enumerable.Repeat((byte)1, 15).ToArray();
+        r[0] = (byte)manager; r[2] = (byte)coach; r[4] = (byte)scout;
+        return r;
+    }
+
+    [Fact]
+    public void A_scout_is_not_a_coach()
+    {
+        Assert.False(StaffRoleScore.SuitsJob(2, Roles(scout: 15, coach: 8)));
+        Assert.True(StaffRoleScore.SuitsJob(14, Roles(scout: 15, coach: 8)));
+    }
+
+    [Fact]
+    public void Manager_rating_does_not_stop_a_coach()
+    {
+        Assert.True(StaffRoleScore.SuitsJob(2, Roles(scout: 5, coach: 12, manager: 18)));
+    }
+
+    [Fact]
+    public void Unknown_roles_never_suit()
+    {
+        Assert.False(StaffRoleScore.SuitsJob(2, null));
+    }
 }

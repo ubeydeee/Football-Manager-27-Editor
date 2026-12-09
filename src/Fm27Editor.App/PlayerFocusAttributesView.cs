@@ -33,6 +33,10 @@ public sealed partial class MainWindow
         public int Target { get; set; }
         public int Days { get; set; } = 30;
         public string LastDate { get; set; } = "";
+        // Set by the attribute/position lowering card: the value only goes down and CA drops by what each point was worth.
+        public bool Drop { get; set; }
+        // Lowering targets only run while the owner has them started (they start stopped).
+        public bool Running { get; set; }
     }
 
     sealed class FocusPlan
@@ -47,6 +51,11 @@ public sealed partial class MainWindow
         public string LastDate { get; set; } = "";
         public string LastGiven { get; set; } = "";
         public string Note { get; set; } = "";
+        // Attribute values (A: keys) after the plan's own last change; the game's own rises above them are taken back.
+        public Dictionary<string, int> Locked { get; set; } = [];
+        // The same, as stored values (1-100): the game also grows attributes within a displayed point, and that spends CA too.
+        // Replaces Locked, which held displayed values and missed those part-point rises.
+        public Dictionary<string, int> LockedRaw { get; set; } = [];
         // "yyyy-MM-dd|CA" once per game day while the plan runs; used for the finish estimate and the chart.
         public List<string> History { get; set; } = [];
         public List<int> TraitsGiven { get; set; } = [];
@@ -91,6 +100,17 @@ public sealed partial class MainWindow
         public string AutoYouthSpeed { get; set; } = "2";
         public bool Traits { get; set; } = true;
         public int TraitDays { get; set; } = 45;
+        // When the next step would put the recommended CA above PA, raise PA (to at most AutoPaMax) so the game can keep
+        // raising CA and the plan does not stall short of its end.
+        public bool AutoPa { get; set; }
+        // While a plan has steps left, attributes the game raises by itself go back and the CA it grew is spent by the
+        // plan instead, so only the plan decides where development goes.
+        public bool PlanOnly { get; set; } = true;
+        // Our first team's Tactical Understanding rises are multiplied by this each game day (1 = off).
+        public double TacticSpeed { get; set; } = 1;
+        // Step of the PA - / PA + buttons.
+        public int PaStep { get; set; } = 1;
+        public int AutoPaMax { get; set; } = 200;
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";
         public bool BriefingOnLoad { get; set; } = true;
@@ -112,6 +132,9 @@ public sealed partial class MainWindow
         public Dictionary<string, List<string>> MyLineups { get; set; } = [];
         // Personel Merkezi: wanted head count per staff job code.
         public Dictionary<int, int> StaffQuota { get; set; } = [];
+        // Development speeds set by hand (bulk menu, speed screen, speed groups): player ID → "multiplier|yyyy-MM-dd"
+        // (game date when set). The game forgets them when a save is loaded; they are set again on the next load.
+        public Dictionary<int, string> Speeds { get; set; } = [];
     }
 
     sealed class FocusShare
@@ -323,13 +346,37 @@ public sealed partial class MainWindow
     {
         if (!key.StartsWith("A:", StringComparison.Ordinal)) return -1;
         var attribute = Enum.Parse<PlayerAttribute>(key[2..]);
-        return Array.IndexOf(RcaCalculator.AttributeOrder, attribute) < 0 ? -1 : (int)attribute;
+        // The feet count too: the game charges CA for each foot below its best (a weaker weak foot is cheaper).
+        return Array.IndexOf(RcaCalculator.AttributeOrder, attribute) < 0 && attribute is not (PlayerAttribute.LeftFoot or PlayerAttribute.RightFoot)
+            ? -1 : (int)attribute;
     }
 
     /// <summary>
     /// How much recommended CA one more point of the attribute costs for this player (his best position), averaged over
     /// four points so the answer has decimals. -1 when the attribute does not count.
     /// </summary>
+    /// <summary>The recommended CA with one attribute (A:) or position (M:) set to <paramref name="value"/>, or null for
+    /// other keys.</summary>
+    static int? RcaWith(PlayerRecord player, string key, int value)
+    {
+        int scale = Math.Max(1, player.AttributeScale);
+        if (key.StartsWith("M:", StringComparison.Ordinal))
+        {
+            var positions = (byte[])player.Positions.Clone();
+            positions[(int)Enum.Parse<PlayerPosition>(key[2..])] = (byte)Math.Clamp(value, 1, 20);
+            return RcaCalculator.Calculate(player.RawAttributes, positions);
+        }
+        int index = FocusRcaIndex(key);
+        if (index < 0) return null;
+        var raw = (byte[])player.RawAttributes.Clone();
+        raw[index] = (byte)Math.Clamp(value * scale, 1, 100);
+        return RcaCalculator.Calculate(raw, player.Positions);
+    }
+
+    /// <summary>"≈ X CA" text for how much the recommended CA moves when the key goes to <paramref name="value"/>.</summary>
+    static string RcaChangeText(PlayerRecord player, string key, int value) =>
+        RcaWith(player, key, value) is { } with ? $"{(with - RcaCalculator.Calculate(player) is var d && d > 0 ? "+" : "")}{with - RcaCalculator.Calculate(player)} CA" : "CA'ya etkisi yok";
+
     static double FocusCost(PlayerRecord player, string key) =>
         FocusCostRaw(player.RawAttributes, player.Positions, player.AttributeScale, key);
 
@@ -422,6 +469,9 @@ public sealed partial class MainWindow
                 catch (Exception ex) { FocusSay($"Kariyer planı: {UserMessage.For(ex)}"); }
             }
             if (++focusTicks % 20 == 0) FocusAgeRule();
+            if (focusTicks % 5 == 0)
+                try { TacticSpeedTick(); }
+                catch (Exception ex) { FocusSay($"Taktiksel anlayış: {UserMessage.For(ex)}"); }
             if (changed) { SaveFocus(); RefreshFocusWindows(); }
             focusLastError = null;
         }
@@ -433,9 +483,59 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>Records a development speed set by hand so the next load sets it again (0 or less forgets it).</summary>
+    void RememberSpeed(PlayerRecord player, double multiplier)
+    {
+        if (player.Id is not { } id) return;
+        var store = Store();
+        if (multiplier <= 0) store.Speeds.Remove(id);
+        else
+        {
+            string date = backend.Session.ReadGameDate() is { } d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "";
+            store.Speeds[id] = multiplier.ToString("0.##", CultureInfo.InvariantCulture) + "|" + date;
+        }
+        SaveFocus();
+    }
+
+    /// <summary>Sets the remembered hand-set speeds again after a load. A save dated well before the speed was set is
+    /// most likely another career with the same player, so it is left alone.</summary>
+    async Task FocusRestoreSpeedsAsync(LoadedGameData data)
+    {
+        var store = Store();
+        if (store.Speeds.Count == 0 || !backend.Session.CanWrite) return;
+        var today = backend.Session.ReadGameDate();
+        var byId = new Dictionary<int, PlayerRecord>();
+        foreach (var player in data.Players)
+            if (player.Id is { } id && store.Speeds.ContainsKey(id)) byId.TryAdd(id, player);
+        var accel = backend.Session.AcceleratedDevelopment;
+        int restored = 0;
+        foreach (var (id, text) in store.Speeds.ToList())
+        {
+            if (!byId.TryGetValue(id, out var player)) continue;
+            var parts = text.Split('|');
+            if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double multiplier)
+                || !AcceleratedDevelopment.IsAllowedMultiplier(multiplier)) continue;
+            if (today is { } t && parts.Length > 1 && DateOnly.TryParseExact(parts[1], "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var set) && t < set.AddDays(-7)) continue;
+            if (Math.Abs(accel.MultiplierOf(player) - multiplier) < 1e-9) continue;
+            try
+            {
+                await Task.Run(() => accel.Install());
+                if (!ReferenceEquals(backend.Data, data)) return;
+                backend.Edits.Execute("Player", player.DisplayName, "Development speed", () => accel.Set(player, multiplier));
+                restored++;
+            }
+            catch (Exception ex) { FocusSay($"Gelişim hızı ({player.DisplayName}): {UserMessage.For(ex)}"); }
+        }
+        if (restored > 0) FocusSay($"Gelişim hızı: {restored} oyuncunun hızı yeniden ayarlandı.");
+    }
+
     async Task FocusResumeAsync(LoadedGameData data)
     {
         var store = Store();
+        try { await FocusRestoreSpeedsAsync(data); }
+        catch (Exception ex) { FocusSay($"Gelişim hızı: {UserMessage.For(ex)}"); }
+        if (!ReferenceEquals(backend.Data, data)) return;
         if (!store.Settings.AutoResume) { RefreshFocusWindows(); return; }
         var today = backend.Session.ReadGameDate();
         var wanted = store.Plans.Where(p => p.Value.Active).Select(p => p.Key).ToHashSet();
@@ -555,8 +655,11 @@ public sealed partial class MainWindow
     /// Moves each free target one point towards its value when its spacing in game days has passed. Hidden attributes,
     /// personality and position familiarity are given without paying from the saved CA. Returns true when the plan changed.
     /// </summary>
-    bool FocusTargets(PlayerRecord player, FocusPlan plan)
+    /// <param name="note">This round's plan note (under the guard a lowering step leaves CA as it is).</param>
+    bool FocusTargets(PlayerRecord player, FocusPlan plan, string note = "")
     {
+        // Held by the guard, the attributes are already worth more than CA: lowering one closes that gap, so CA stays.
+        bool guardHeld = note.StartsWith("Koruma", StringComparison.Ordinal);
         bool changed = MigrateTargets(plan);
         if (plan.Targets.Count == 0 || backend.Session.ReadGameDate() is not { } today) return changed;
         foreach (var target in plan.Targets)
@@ -567,10 +670,30 @@ public sealed partial class MainWindow
             if (DateOnly.TryParseExact(target.LastDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last)
                 && today.DayNumber - last.DayNumber < Math.Max(1, target.Days)) continue;
             int next = value < goal ? value + 1 : value - 1;
+            // Ordinary attributes are only ever lowered here, and CA drops by what the point was worth (the fall in
+            // recommended CA), so PA has that much more room; the game grows CA back and the plan banks it as usual.
+            bool frees = target.Drop || !IsFreeKey(target.Key);
+            if (frees && (next > value || !target.Running)) continue;
+            int before = frees ? RcaCalculator.Calculate(player) : 0;
+            string given = $"{FocusName(target.Key)} → {next}";
             FocusWrite(player, target.Key, next);
             target.LastDate = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            plan.LastGiven = $"{FocusName(target.Key)} → {next}";
-            FocusSay($"Kariyer planı: {player.DisplayName} {FocusName(target.Key)} {value} → {next}" + (next == goal ? " (hedefe ulaştı)" : ""));
+            if (frees && backend.Session.Players.Reload(player.Address) is { } lowered && lowered.Id == player.Id)
+            {
+                int freed = Math.Max(0, before - RcaCalculator.Calculate(lowered));
+                int ca = guardHeld ? lowered.CurrentAbility : Math.Max(1, lowered.CurrentAbility - freed);
+                if (ca < lowered.CurrentAbility)
+                {
+                    int oldCa = lowered.CurrentAbility;
+                    backend.Edits.Execute("Player", lowered.DisplayName, "Current ability", () => backend.Session.Writer.SetCurrentAbility(lowered, ca));
+                    // CA regrown up to the old level is new room, so the plan must bank it again.
+                    plan.HighestCa = Math.Max(0, plan.HighestCa - (oldCa - ca));
+                    given += $" (CA {oldCa} → {ca})";
+                }
+                player = backend.Session.Players.Reload(player.Address) is { } after && after.Id == player.Id ? after : lowered;
+            }
+            plan.LastGiven = given;
+            FocusSay($"Kariyer planı: {player.DisplayName} {given}" + (next == goal ? " (hedefe ulaştı)" : ""));
             changed = true;
         }
         return changed;
@@ -617,6 +740,31 @@ public sealed partial class MainWindow
         }
 
         var settings = Store().Settings;
+        bool planOnly = settings.PlanOnly && plan.Done < plan.Steps.Count;
+        if (plan.Locked.Count > 0) { plan.Locked.Clear(); changed = true; }
+        if (planOnly && plan.LockedRaw.Count > 0)
+        {
+            // Take back what the game raised by itself since the plan's last change, part points included; CA stays, so
+            // the plan spends it.
+            int taken = 0;
+            foreach (var (key, locked) in plan.LockedRaw.ToList())
+            {
+                if (session.Players.Reload(address) is not { } cur || cur.Id != id) break;
+                var attribute = Enum.Parse<PlayerAttribute>(key[2..]);
+                if (cur.Raw(attribute) <= locked) continue;
+                backend.Edits.Execute("Player", cur.DisplayName, "Focus attribute", () => session.Writer.SetAttributeRaw(cur, attribute, (byte)locked));
+                taken++;
+            }
+            if (taken > 0) changed = true;
+        }
+        if (planOnly && session.Players.Reload(address) is { } held && held.Id == id)
+        {
+            // While the plan holds development, whatever CA the attributes do not use is the plan's to spend: the CA the
+            // game grew, the attributes it was about to fill in (taken back above), and gains the speed-up added without
+            // attributes. Counting the gap, not the rises, means nothing is counted twice and nothing is left idle.
+            double gap = Math.Max(0, held.CurrentAbility - RcaCalculator.Calculate(held));
+            if (Math.Abs(gap - plan.Saved) > 0.01) { plan.Saved = gap; changed = true; }
+        }
         string note = "";
         for (int guard = 0; guard < 60 && plan.Done < plan.Steps.Count; guard++)
         {
@@ -631,6 +779,23 @@ public sealed partial class MainWindow
             double cost = StepCost(fresh, step);
             if (plan.Saved + 1e-9 < cost) { note = $"Sıradaki adım için {cost:0.0} CA gerekiyor"; break; }
             int recommended = RcaCalculator.Calculate(fresh);
+            // The game never lifts CA above PA. A step that would put the recommended CA above PA can never be paid back,
+            // so the plan stalls; raise PA first when allowed, else stop with the reason.
+            double after = recommended + (FocusCost(fresh, step.Key) is var c && c > 0 ? c : 0);
+            if (after > fresh.PotentialAbility)
+            {
+                int wanted = Math.Min(Math.Clamp(settings.AutoPaMax, 1, PlayerWriter.MaxAbility), (int)Math.Ceiling(after) + 5);
+                if (!settings.AutoPa || wanted <= fresh.PotentialAbility)
+                {
+                    note = $"PA sınırı: bu adımla önerilen CA {after:0} olur, PA {fresh.PotentialAbility}. PA'yı artırınca devam eder.";
+                    break;
+                }
+                int oldPa = fresh.PotentialAbility;
+                backend.Edits.Execute("Player", fresh.DisplayName, "Potential ability", () => session.Writer.SetPotentialAbility(fresh, wanted));
+                FocusSay($"Kariyer planı: {fresh.DisplayName} PA {oldPa} → {wanted} (plan devam etsin diye)");
+                changed = true;
+                continue;
+            }
             if (settings.Guard > 0 && recommended - fresh.CurrentAbility >= settings.Guard)
             {
                 note = $"Koruma: önerilen CA {recommended}, CA {fresh.CurrentAbility}. Oyun dengeleyene kadar bekliyor.";
@@ -647,7 +812,12 @@ public sealed partial class MainWindow
         changed |= FocusTrait(now, plan);
         if (session.Players.Reload(address) is { } latest && latest.Id == id)
         {
-            changed |= FocusTargets(latest, plan);
+            changed |= FocusTargets(latest, plan, note);
+            // The plan's own writes and drops are the new baseline.
+            if (planOnly && session.Players.Reload(address) is { } locking && locking.Id == id)
+                plan.LockedRaw = FocusStats.Where(x => x.Key.StartsWith("A:", StringComparison.Ordinal) && !DevHidden.Contains(x.Key))
+                    .ToDictionary(x => x.Key, x => (int)locking.Raw(Enum.Parse<PlayerAttribute>(x.Key[2..])));
+            else if (!planOnly && plan.LockedRaw.Count > 0) plan.LockedRaw.Clear();
             if (session.ReadGameDate() is { } snapDay) changed |= FocusSnapshot(latest, plan, snapDay);
         }
         if (note != plan.Note)
@@ -980,6 +1150,8 @@ public sealed partial class MainWindow
     {
         var s = Store().Settings;
         var autoResume = new CheckBox { Content = "Kariyer yüklenince planlar otomatik devam etsin", IsChecked = s.AutoResume };
+        var tacticSpeed = new TextBox { Width = 60, Text = s.TacticSpeed.ToString("0.#", CultureInfo.InvariantCulture) };
+        var planOnlyBox = new CheckBox { Content = "Plan sürerken gelişimi sadece plan yönetsin (oyunun kendi artırdığı özellikler geri alınır, CA plana harcanır)", IsChecked = s.PlanOnly };
         var openCenter = new CheckBox { Content = "Load Game sonrası Gelişim Merkezi'ni aç", IsChecked = s.OpenCenterOnLoad };
         var guard = new TextBox { Text = s.Guard.ToString(CultureInfo.InvariantCulture), Width = 70 };
         var minAuto = new TextBox { Text = s.MinAutoCa.ToString(CultureInfo.InvariantCulture), Width = 70 };
@@ -1014,6 +1186,10 @@ public sealed partial class MainWindow
             var speedText = oldSpeed.Text?.Trim() ?? "1";
             if (ParseSpeed(speedText) is not { } sp || sp != 0 && !AcceleratedDevelopment.IsAllowedMultiplier(sp)) { FocusSay("Yaş sınırından sonraki hız 1 ile 20 arasında olmalı."); return; }
             s.AutoResume = autoResume.IsChecked == true;
+            s.PlanOnly = planOnlyBox.IsChecked == true;
+            if (!double.TryParse((tacticSpeed.Text ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double ts) || ts < 1 || ts > 20)
+            { FocusSay("Taktiksel anlayış hızı 1 ile 20 arasında olmalı."); return; }
+            s.TacticSpeed = ts;
             s.OpenCenterOnLoad = openCenter.IsChecked == true;
             s.Guard = g; s.MinAutoCa = min; s.NoRcaCa = nr;
             s.AgeRule = ageRule.IsChecked == true; s.AgeLimit = age; s.OldSpeed = speedText;
@@ -1031,6 +1207,8 @@ public sealed partial class MainWindow
         var content = new StackPanel { Spacing = 10, Margin = new Thickness(12) };
         content.Children.Add(autoResume);
         content.Children.Add(openCenter);
+        content.Children.Add(planOnlyBox);
+        content.Children.Add(FocusRow(FocusLabel("Takımın taktiksel anlayış artış hızı (1 = normal, en fazla 20)"), tacticSpeed));
         content.Children.Add(FocusRow(FocusLabel("Geri çekme koruması: önerilen CA, CA'yı bu kadar geçerse bekle (0 = kapalı)"), guard));
         content.Children.Add(FocusRow(FocusLabel("Otomatik maliyette en düşük CA"), minAuto));
         content.Children.Add(FocusRow(FocusLabel("CA'ya etkisi olmayan özellikler (gizli, karakter) için CA"), noRca));

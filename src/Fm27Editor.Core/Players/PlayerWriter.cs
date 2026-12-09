@@ -10,6 +10,10 @@ namespace Fm27Editor.Core.Players;
 /// </summary>
 public sealed class PlayerWriter(IProcessMemory memory, OffsetProfile profile, ulong moduleBase)
 {
+    /// <summary>Highest CA/PA the editor writes: the game's own 1-200. The game does take more (a PA of 500 let a CA grow to
+    /// about 330), but it broke the opposition report in the owner's save (Game Pass, 5/12/2026), so the editor stays at 200.</summary>
+    public const int MaxAbility = 200;
+
     /// <summary>Validates a group of edits before committing. Keeps each field distinct in the undo journal.</summary>
     public void ApplyBatch(Action<PlayerWriter> stage)
     {
@@ -46,13 +50,13 @@ public sealed class PlayerWriter(IProcessMemory memory, OffsetProfile profile, u
 
     public void SetCurrentAbility(PlayerRecord player, int value)
     {
-        RequireRange(value, 1, 200, "Current ability");
+        RequireRange(value, 1, MaxAbility, "Current ability");
         WriteGuarded(player, profile.Fields.CurrentAbility, Int16(player.CurrentAbility), Int16((short)value));
     }
 
     public void SetPotentialAbility(PlayerRecord player, int value)
     {
-        RequireRange(value, 1, 200, "Potential ability");
+        RequireRange(value, 1, MaxAbility, "Potential ability");
         WriteGuarded(player, profile.Fields.PotentialAbility, Int16(player.PotentialAbility), Int16((short)value));
     }
 

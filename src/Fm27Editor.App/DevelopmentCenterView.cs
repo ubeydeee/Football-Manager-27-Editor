@@ -515,6 +515,14 @@ public sealed partial class MainWindow
         var positionTarget = new TextBox { Text = "20", Width = 60 };
         var positionDays = new TextBox { Text = "15", Width = 56 };
         var positionList = new ListBox { Height = 110, Background = UiKit.SurfaceAlt };
+        var dropPick = new ComboBox { Width = 260, MaxDropDownHeight = 420 };
+        var dropTarget = new TextBox { Text = "1", Width = 60 };
+        var dropDays = new TextBox { Text = "7", Width = 56 };
+        var dropList = new ListBox { Height = 110, Background = UiKit.SurfaceAlt };
+        var mdropPick = new ComboBox { Width = 260, MaxDropDownHeight = 420 };
+        var mdropTarget = new TextBox { Text = "1", Width = 60 };
+        var mdropDays = new TextBox { Text = "7", Width = 56 };
+        var mdropList = new ListBox { Height = 110, Background = UiKit.SurfaceAlt };
         ToolTip.SetTip(hiddenTarget, "Değer bu sayıya kadar yükselir ya da düşer.");
         ToolTip.SetTip(hiddenDays, "Kaç oyun gününde bir 1 puan.");
         ToolTip.SetTip(positionTarget, "20 = Usta (Natural).");
@@ -649,7 +657,8 @@ public sealed partial class MainWindow
             speedValue.Text = SpeedText(multiplier);
             caBar.Maximum = Math.Max(1, (int)p.PotentialAbility);
             caBar.Value = Math.Min(p.CurrentAbility, p.PotentialAbility);
-            int left = p.PotentialAbility - p.CurrentAbility;
+            // Same room as the plan line: PA minus the higher of CA and the recommended CA.
+            int left = p.PotentialAbility - Math.Max(p.CurrentAbility, recommended);
             caBarText.Text = left > 0 ? $"PA'ya {left} CA kaldı" : "Potansiyelinin tavanında";
 
             string status = DevStatus(id, plan, focusRunning.ContainsKey(id));
@@ -664,7 +673,10 @@ public sealed partial class MainWindow
             planValues = new Dictionary<string, int>();
             var estimate = EstimateSteps(p, plan.Steps, plan.Done, planValues);
             planNeed = Math.Max(0, estimate.Sum(e => e.Cost) - plan.Saved);
-            planLeft = Math.Max(0, left);
+            // Room for the plan is PA minus the higher of CA and the recommended CA: once the attributes are worth more
+            // than PA, the game cannot raise CA to match and the plan stalls.
+            int rcaNow = RcaCalculator.Calculate(p);
+            planLeft = Math.Max(0, p.PotentialAbility - Math.Max(p.CurrentAbility, rcaNow));
             double free = planLeft - planNeed;
             budget.Text = plan.Steps.Count == 0 ? $"PA'ya kalan {planLeft} CA. Plan boş." :
                 $"Planın kalan ihtiyacı ≈ {planNeed:0.0} CA  ·  PA'ya kalan {planLeft} CA  ·  " +
@@ -908,38 +920,89 @@ public sealed partial class MainWindow
         void FillTargets(PlayerRecord p, FocusPlan plan)
         {
             if (MigrateTargets(plan)) SaveFocus();
-            int h = hiddenPick.SelectedIndex, m = positionPick.SelectedIndex;
+            int h = hiddenPick.SelectedIndex, m = positionPick.SelectedIndex, d = dropPick.SelectedIndex, md = mdropPick.SelectedIndex;
+            // What can go down, with what dropping to 1 would free (most first).
+            List<FocusChoice> DropChoices(IEnumerable<FocusStat> stats) => stats
+                .Where(x => FocusValue(p, x.Key) > 1)
+                .Select(x => (x, Free: RcaWith(p, x.Key, 1) is { } low ? RcaCalculator.Calculate(p) - low : 0))
+                .OrderByDescending(t => t.Free)
+                .Select(t => new FocusChoice(t.x.Key, $"{t.x.Name.Replace("Mevki: ", "")}   [{FocusValue(p, t.x.Key)}]   1'e inerse ≈ {t.Free} CA açılır")).ToList();
+            dropPick.ItemsSource = DropChoices(PlanStats().Where(x => x.Key.StartsWith("A:", StringComparison.Ordinal)));
+            dropPick.SelectedIndex = d;
+            mdropPick.ItemsSource = DropChoices(FocusStats.Where(x => x.Key.StartsWith("M:", StringComparison.Ordinal)));
+            mdropPick.SelectedIndex = md;
             hiddenPick.ItemsSource = DevHidden.Select(k => new FocusChoice(k, $"{FocusName(k)}   [{FocusValue(p, k)}]")).ToList();
             hiddenPick.SelectedIndex = h;
             var positionKeys = FocusStats.Where(x => x.Key.StartsWith("M:", StringComparison.Ordinal)).ToList();
-            positionPick.ItemsSource = positionKeys.Select(x => new FocusChoice(x.Key, $"{x.Name.Replace("Mevki: ", "")}   [{FocusValue(p, x.Key)}]")).ToList();
+            positionPick.ItemsSource = positionKeys.Select(x => new FocusChoice(x.Key, $"{x.Name.Replace("Mevki: ", "")}   [{FocusValue(p, x.Key)}]   usta olursa {RcaChangeText(p, x.Key, 20)}")).ToList();
             positionPick.SelectedIndex = m;
-            hiddenList.ItemsSource = plan.Targets.Where(t => !t.Key.StartsWith("M:", StringComparison.Ordinal)).Select(t => TargetLine(p, t)).ToList();
-            positionList.ItemsSource = plan.Targets.Where(t => t.Key.StartsWith("M:", StringComparison.Ordinal)).Select(t => TargetLine(p, t)).ToList();
+            hiddenList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 0).Select(t => TargetLine(p, t)).ToList();
+            dropList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 2).Select(t => TargetLine(p, t) + (t.Running ? "  · çalışıyor" : "  · durdu")).ToList();
+            mdropList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 3).Select(t => TargetLine(p, t) + (t.Running ? "  · çalışıyor" : "  · durdu")).ToList();
+            positionList.ItemsSource = plan.Targets.Where(t => TargetGroup(t) == 1).Select(t => TargetLine(p, t)).ToList();
         }
-        void AddTarget(ComboBox pick, TextBox targetBox, TextBox daysBox)
+        // 0 hidden/personality, 1 learning a position, 2 lowering an attribute, 3 lowering a position (2 and 3 free CA).
+        static int TargetGroup(FocusTarget t)
+        {
+            bool position = t.Key.StartsWith("M:", StringComparison.Ordinal);
+            if (t.Drop || !IsFreeKey(t.Key)) return position ? 3 : 2;
+            return position ? 1 : 0;
+        }
+        void AddTarget(ComboBox pick, TextBox targetBox, TextBox daysBox, bool drop = false)
         {
             if (Plan() is not { } plan || selected is null || pick.SelectedItem is not FocusChoice c) { FocusSay("Önce listeden seç."); return; }
             if (!int.TryParse((targetBox.Text ?? "").Trim(), out int goal) || goal < 1 || goal > 20) { FocusSay("Hedef 1 ile 20 arasında olmalı."); return; }
+            if (drop && goal >= FocusValue(selected, c.Key)) { FocusSay("Düşürme hedefi şu anki değerden küçük olmalı."); return; }
             if (!int.TryParse((daysBox.Text ?? "").Trim(), out int days) || days < 1 || days > 365) { FocusSay("Gün aralığı 1 ile 365 arasında olmalı."); return; }
             var existing = plan.Targets.FirstOrDefault(t => t.Key == c.Key);
-            if (existing is null) plan.Targets.Add(new FocusTarget { Key = c.Key, Target = goal, Days = days });
-            else { existing.Target = goal; existing.Days = days; }
+            if (existing is null) plan.Targets.Add(new FocusTarget { Key = c.Key, Target = goal, Days = days, Drop = drop });
+            else { existing.Target = goal; existing.Days = days; existing.Drop = drop; }
             Changed();
             FocusSay($"{FocusName(c.Key)}: {days} günde bir 1 puan, {goal}'e kadar." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas."));
         }
-        void RemoveTarget(ListBox list, bool positions)
+        void RemoveTarget(ListBox list, int group)
         {
             if (Plan() is not { } plan) return;
-            var own = plan.Targets.Where(t => t.Key.StartsWith("M:", StringComparison.Ordinal) == positions).ToList();
+            var own = plan.Targets.Where(t => TargetGroup(t) == group).ToList();
             if (list.SelectedIndex < 0 || list.SelectedIndex >= own.Count) { FocusSay("Önce listeden bir hedef seç."); return; }
             plan.Targets.Remove(own[list.SelectedIndex]);
             Changed();
         }
         var addHidden = FocusButton("Ekle / güncelle", () => AddTarget(hiddenPick, hiddenTarget, hiddenDays));
-        var removeHidden = FocusButton("Seçileni sil", () => RemoveTarget(hiddenList, false));
+        var removeHidden = FocusButton("Seçileni sil", () => RemoveTarget(hiddenList, 0));
+        var addDrop = FocusButton("Ekle / güncelle", () => AddTarget(dropPick, dropTarget, dropDays, drop: true));
+        var removeDrop = FocusButton("Seçileni sil", () => RemoveTarget(dropList, 2));
+        var addMdrop = FocusButton("Ekle / güncelle", () => AddTarget(mdropPick, mdropTarget, mdropDays, drop: true));
+        var removeMdrop = FocusButton("Seçileni sil", () => RemoveTarget(mdropList, 3));
+        void RunDrop(ListBox list, int group, bool run)
+        {
+            if (Plan() is not { } plan) return;
+            var own = plan.Targets.Where(t => TargetGroup(t) == group).ToList();
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= own.Count) { FocusSay("Önce listeden bir hedef seç."); return; }
+            var chosen = own[list.SelectedIndex];
+            chosen.Running = run;
+            Changed();
+            FocusSay($"{FocusName(chosen.Key)}: " + (run ? "düşürme başladı." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas.") : "düşürme durdu."));
+        }
+        void RunAllDrops(int group, bool run)
+        {
+            if (Plan() is not { } plan) return;
+            var own = plan.Targets.Where(t => TargetGroup(t) == group).ToList();
+            if (own.Count == 0) { FocusSay("Listede hedef yok."); return; }
+            foreach (var t in own) t.Running = run;
+            Changed();
+            FocusSay($"{own.Count} hedef " + (run ? "başladı." + (plan.Active ? "" : " Plan çalışmıyor: Başlat'a bas.") : "durdu."));
+        }
+        var startAllDrop = FocusButton("Tümünü başlat", () => RunAllDrops(2, true));
+        var stopAllDrop = FocusButton("Tümünü durdur", () => RunAllDrops(2, false));
+        var startAllMdrop = FocusButton("Tümünü başlat", () => RunAllDrops(3, true));
+        var stopAllMdrop = FocusButton("Tümünü durdur", () => RunAllDrops(3, false));
+        var startDrop = FocusButton("Seçileni başlat", () => RunDrop(dropList, 2, true));
+        var stopDrop = FocusButton("Seçileni durdur", () => RunDrop(dropList, 2, false));
+        var startMdrop = FocusButton("Seçileni başlat", () => RunDrop(mdropList, 3, true));
+        var stopMdrop = FocusButton("Seçileni durdur", () => RunDrop(mdropList, 3, false));
         var addPosition = FocusButton("Ekle / güncelle", () => AddTarget(positionPick, positionTarget, positionDays));
-        var removePosition = FocusButton("Seçileni sil", () => RemoveTarget(positionList, true));
+        var removePosition = FocusButton("Seçileni sil", () => RemoveTarget(positionList, 1));
 
         var makeRolePlan = FocusButton("Bu role göre plan oluştur", () =>
         {
@@ -1156,6 +1219,62 @@ public sealed partial class MainWindow
         metaBody.Children.Add(FocusRow(FocusLabel("Hedef"), metaGoal, metaFirst, makeMetaPlan));
         metaBody.Children.Add(DevText("Her meta özellik hedefe kadar tek adım olarak eklenir; özellik başına +4 gibi bir sınır yoktur, Güç de 20'ye kadar gider. Puanlar diğer adımlar gibi oyuncunun kazandığı CA'yla verilir; PA'ya ulaşınca durur. Liste FM24'e kadarki topluluk testlerine dayanır, FM27'de henüz ölçülmedi.", 11.5, UiKit.TextMuted));
         detail.Children.Add(DevCard("Meta gelişim", metaBody));
+        var paNewBox = new TextBox { Width = 64, Watermark = "1-200" };
+        // Writes the selected player's PA from its current value (a typed value or a step), clamped to 1-200.
+        void SetSelectedPa(Func<int, int> next)
+        {
+            if (selected is null) { FocusSay("Önce bir oyuncu seç."); return; }
+            if (session.Players.Reload(selected.Address) is { } fresh && fresh.Id == selected.Id) selected = fresh;
+            var player = selected;
+            int pa = Math.Clamp(next(player.PotentialAbility), 1, PlayerWriter.MaxAbility);
+            if (pa == player.PotentialAbility) { FocusSay($"{player.DisplayName}: PA zaten {pa}."); return; }
+            try
+            {
+                backend.Edits.Execute("Player", player.DisplayName, "Potential ability", () => session.Writer.SetPotentialAbility(player, pa));
+                FocusSay($"{player.DisplayName}: PA {player.PotentialAbility} → {pa}. Continue in FM to see updates.");
+                RefreshSelected();
+            }
+            catch (Exception ex) { FocusSay($"{player.DisplayName}: PA yazılamadı: {UserMessage.For(ex)}"); }
+        }
+        var applyPa = FocusButton("Bu oyuncuya uygula", () =>
+        {
+            if (!int.TryParse(paNewBox.Text, out int pa) || pa is < 1 or > PlayerWriter.MaxAbility) { FocusSay($"PA 1 ile {PlayerWriter.MaxAbility} arasında olmalı."); return; }
+            SetSelectedPa(_ => pa);
+        });
+        var paStep = new TextBox { Width = 48, Text = Math.Clamp(Store().Settings.PaStep, 1, 50).ToString(CultureInfo.InvariantCulture) };
+        int Step()
+        {
+            int step = int.TryParse(paStep.Text, out int v) ? Math.Clamp(v, 1, 50) : 1;
+            if (Store().Settings.PaStep != step) { Store().Settings.PaStep = step; SaveFocus(); }
+            return step;
+        }
+        var paDown = FocusButton("PA -", () => { int st = Step(); SetSelectedPa(pa => pa - st); });
+        var paUp = FocusButton("PA +", () => { int st = Step(); SetSelectedPa(pa => pa + st); });
+        // Just enough PA for the plan's remaining steps: CA, or the recommended CA when higher, plus what the steps still
+        // need beyond the banked CA, rounded up.
+        var paFit = FocusButton("Planı bitirecek kadar", () =>
+        {
+            if (selected is null) { FocusSay("Önce bir oyuncu seç."); return; }
+            int need = (int)Math.Ceiling(Math.Max(selected.CurrentAbility, RcaCalculator.Calculate(selected)) + planNeed);
+            if (need <= selected.PotentialAbility) { FocusSay($"{selected.DisplayName}: PA plana zaten yetiyor."); return; }
+            SetSelectedPa(_ => need);
+        });
+        var settingsNow = Store().Settings;
+        var autoPa = new CheckBox { Content = "Plan PA'yı aşacaksa PA'yı kendiliğinden artır, en fazla", IsChecked = settingsNow.AutoPa };
+        var autoPaMax = new TextBox { Width = 64, Text = settingsNow.AutoPaMax.ToString(CultureInfo.InvariantCulture) };
+        void SaveAutoPa()
+        {
+            settingsNow.AutoPa = autoPa.IsChecked == true;
+            if (int.TryParse(autoPaMax.Text, out int max) && max is >= 1 and <= PlayerWriter.MaxAbility) settingsNow.AutoPaMax = max;
+            SaveFocus();
+        }
+        autoPa.IsCheckedChanged += (_, _) => SaveAutoPa();
+        autoPaMax.LostFocus += (_, _) => SaveAutoPa();
+        var paBody = new StackPanel { Spacing = 8 };
+        paBody.Children.Add(FocusRow(FocusLabel("Yeni PA"), paNewBox, applyPa));
+        paBody.Children.Add(FocusRow(FocusLabel("Adım"), paStep, paDown, paUp, paFit));
+        paBody.Children.Add(FocusRow(autoPa, autoPaMax));
+        detail.Children.Add(DevCard("PA ayarla", paBody));
         var hiddenBody = new StackPanel { Spacing = 8 };
         hiddenBody.Children.Add(FocusRow(hiddenPick, FocusLabel("Hedef"), hiddenTarget, FocusLabel("kaç günde bir"), hiddenDays, addHidden));
         hiddenBody.Children.Add(hiddenList);
@@ -1166,8 +1285,20 @@ public sealed partial class MainWindow
         positionBody.Children.Add(FocusRow(positionPick, FocusLabel("Hedef"), positionTarget, FocusLabel("kaç günde bir"), positionDays, addPosition));
         positionBody.Children.Add(positionList);
         positionBody.Children.Add(FocusRow(removePosition));
-        positionBody.Children.Add(DevText("Oyuncu seçtiğin mevkide yavaş yavaş ustalaşır (20 = Usta). CA harcamaz, plandaki diğer adımları beklemez.", 11.5, UiKit.TextMuted));
-        detail.Children.Add(DevCard("Yeni mevki öğrenme (CA harcamaz)", positionBody));
+        positionBody.Children.Add(DevText("Oyuncu seçtiğin mevkide yavaş yavaş ustalaşır (20 = Usta). Plandan CA harcamaz ama oyun çok yönlülüğü ücretlendirir: hak edilen CA listede yazan kadar artar, PA'ya yakın oyuncuda planı durdurabilir.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Yeni mevki öğrenme", positionBody));
+        var dropBody = new StackPanel { Spacing = 8 };
+        dropBody.Children.Add(FocusRow(dropPick, FocusLabel("Hedef"), dropTarget, FocusLabel("kaç günde bir"), dropDays, addDrop));
+        dropBody.Children.Add(dropList);
+        dropBody.Children.Add(FocusRow(startDrop, stopDrop, removeDrop, startAllDrop, stopAllDrop));
+        dropBody.Children.Add(DevText("Hedef eklenince durur; sen Seçileni başlat deyince takviminde birer puan düşer ve CA o puanın değeri kadar düşer (koruma beklerken CA aynı kalır, aradaki fark kapanır). Liste en çok yer açandan başlar. PA değişmez.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Özellik düşürme (CA düşer, yer açılır)", dropBody));
+        var mdropBody = new StackPanel { Spacing = 8 };
+        mdropBody.Children.Add(FocusRow(mdropPick, FocusLabel("Hedef"), mdropTarget, FocusLabel("kaç günde bir"), mdropDays, addMdrop));
+        mdropBody.Children.Add(mdropList);
+        mdropBody.Children.Add(FocusRow(startMdrop, stopMdrop, removeMdrop, startAllMdrop, stopAllMdrop));
+        mdropBody.Children.Add(DevText("Gereksiz bir mevki aynı şekilde düşer. Oyun çok yönlülüğü ücretlendirdiği için uzak hattaki mevkiler (stoperde forvet gibi) en çok yeri açar.", 11.5, UiKit.TextMuted));
+        detail.Children.Add(DevCard("Mevki düşürme (CA düşer, yer açılır)", mdropBody));
         detail.Children.Add(DevCard("Rol hedefi, plan önizlemesi ve bitiş tahmini", roleBody));
         detail.Children.Add(DevCard("Karakteristikler (gelişim bitince sırayla, CA harcamaz)", traitBody));
         detail.Children.Add(DevCard("Özellikler ve maliyetleri", attributesBody));
@@ -1180,7 +1311,8 @@ public sealed partial class MainWindow
         leftTop.Children.Add(peopleCount);
         var leftBottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
         Button WideButton(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
-        leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (meta dahil)", ShowBulkPicker)));
+        leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (meta dahil)", () => ShowBulkPicker())));
+        leftBottom.Children.Add(WideButton(FocusButton("Toplu PA ayarla", () => ShowBulkPicker(bulkPa: true))));
         leftBottom.Children.Add(WideButton(FocusButton("Gelişim raporu", ShowDevelopmentReport)));
         leftBottom.Children.Add(WideButton(FocusButton("Kadro gelişim panosu", ShowSquadBoard)));
         leftBottom.Children.Add(WideButton(FocusButton("Ayarlar", ShowFocusSettings)));

@@ -84,11 +84,14 @@ public sealed class StaffContractAccess(IProcessMemory memory, OffsetProfile pro
         Set(staff, contract, new OfferContractFields(contract.Wage, (ContractType)contract.Type, false, started, from.AddYears(years)));
     }
 
-    /// <summary>Expire: ends the contract the day before <paramref name="today"/>, so the game treats it as finished today.</summary>
+    /// <summary>Expire: ends the contract the day before <paramref name="today"/>, so the game treats it as finished today
+    /// (Game Pass, 1/12/2026: staff written this way left on Continue). A contract that started on or after that day (a new
+    /// career's staff start on its first day) gets its start moved a year back, since a contract cannot end before it starts.</summary>
     public void Expire(StaffRecord staff, OfferContract contract, DateOnly today)
     {
         if (contract.Started is not { } started) throw new InvalidOperationException("The staff contract has no start date");
-        var firstDay = started <= today ? started : today.AddYears(-1);
-        Set(staff, contract, new OfferContractFields(contract.Wage, (ContractType)contract.Type, false, firstDay, today.AddDays(-1)));
+        var expiry = today.AddDays(-1);
+        var firstDay = started <= expiry ? started : expiry.AddYears(-1);
+        Set(staff, contract, new OfferContractFields(contract.Wage, (ContractType)contract.Type, false, firstDay, expiry));
     }
 }
