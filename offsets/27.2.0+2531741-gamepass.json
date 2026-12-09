@@ -7,8 +7,7 @@
   "variant": "gamepass",
   "imageSize": "0x17587000",
   "peTimestamp": "0x6B1323E5",
-  "readOnly": true,
-  "agreementRegionVtable": "0x4B8BDD8",
+    "agreementRegionVtable": "0x4B8BDD8",
   "agreementVtable": "0x4A7D788",
   "award": {
     "vtable": "0x4AD8428",
