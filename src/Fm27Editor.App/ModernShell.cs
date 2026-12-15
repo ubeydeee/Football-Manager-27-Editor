@@ -64,6 +64,8 @@ public sealed partial class MainWindow
         public const string Bell = "M6,16 L6,11 C6,7.7 8.7,5 12,5 C15.3,5 18,7.7 18,11 L18,16 L20,18 L4,18 Z M10,21 L14,21";
         public const string Plus = "M12,5 L12,19 M5,12 L19,12";
         public const string Heart = "M12,20 C5,15 3,12 3,8.5 C3,6 5,4 7.5,4 C9.5,4 11,5.5 12,7 C13,5.5 14.5,4 16.5,4 C19,4 21,6 21,8.5 C21,12 19,15 12,20 Z";
+        public const string Search = "M11,4 A7,7 0 1 1 11,18 A7,7 0 1 1 11,4 M21,21 L16,16";
+        public const string Refresh = "M20,11 A8,8 0 1 0 17.7,16.7 M20,4 L20,11 L13,11";
     }
 
     /// <summary>A line icon drawn in a 24×24 box, as in the design.</summary>
