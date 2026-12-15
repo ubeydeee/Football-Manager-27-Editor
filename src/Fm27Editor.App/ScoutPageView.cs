@@ -307,6 +307,7 @@ public sealed partial class MainWindow
 
         // ---- results ----
         const string Cols = "44,2*,40,58,42,42,1.2*,72,72,48,86,44,1.3*,46";
+        TextBlock? scoreHeader = null;
         Grid HeaderRow()
         {
             var g = new Grid { ColumnDefinitions = new ColumnDefinitions(Cols), Margin = new Thickness(12, 0, 12, 6) };
@@ -316,6 +317,7 @@ public sealed partial class MainWindow
                 var t = HomeText(titles[i], 11, Muted, FontWeight.SemiBold);
                 if (i is 7 or 8 or 11 or 13) t.HorizontalAlignment = HorizontalAlignment.Right;
                 t.Margin = new Thickness(0, 0, 8, 0);
+                if (i == 13) scoreHeader = t;
                 Grid.SetColumn(t, i);
                 g.Children.Add(t);
             }
@@ -407,7 +409,7 @@ public sealed partial class MainWindow
             {
                 int v = value!.Value;
                 var name = HomeText(ScoutStatName(key), 12, UiKit.Brush("#CFCAE6"));
-                name.Width = 110;
+                name.Width = 132;
                 var num = HomeText(v.ToString(CultureInfo.InvariantCulture), 13, v >= 15 ? UiKit.Brush("#86EFAC") : null, FontWeight.Bold);
                 num.Width = 24;
                 num.TextAlignment = TextAlignment.Right;
@@ -624,6 +626,8 @@ public sealed partial class MainWindow
                 var ids = shortlist.ToHashSet();
                 var result = await Task.Run(() => ScoutEngine.Run(all, criteria, today, criteria.ExcludeClub ? myClub : null, myGender, ids, ReadScoutContract, agreed, cts.Token), cts.Token);
                 if (cts.IsCancellationRequested) return;
+                if (scoreHeader is not null)
+                    scoreHeader.Text = st.Sort switch { 1 => "Ort.", 2 => "Gol", 3 => "Asist", 4 => "G+A/90", 5 => "Dakika", 6 => "xG", _ => "Puan" };
                 list.Children.Clear();
                 selectedRow = null;
                 var rows = result.Rows.Take(200).ToList();
