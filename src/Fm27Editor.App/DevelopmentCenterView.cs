@@ -14,7 +14,7 @@ namespace Fm27Editor.App;
 /// </summary>
 public sealed partial class MainWindow
 {
-    Window? devCenter;
+    AppPage? devCenter;
     Action<int?>? devCenterSelect;
     bool devCenterOpenedForData;
 
@@ -1083,7 +1083,7 @@ public sealed partial class MainWindow
 
         var copy = FocusButtonAsync("Kopyala", async () =>
         {
-            if (Plan() is not { } plan || devCenter is null || TopLevel.GetTopLevel(devCenter)?.Clipboard is not { } clipboard) return;
+            if (Plan() is not { } plan || devCenter is null || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
             var share = new FocusShare { Steps = plan.Steps.Select(s => new FocusStep { Key = s.Key, Ca = s.Ca, Target = s.Target }).ToList(), Speed = plan.Speed };
             await clipboard.SetTextAsync(JsonSerializer.Serialize(share));
             FocusSay("Plan panoya kopyalandı. Başka oyuncuda 'Yapıştır'a bas ya da metni arkadaşına gönder.");
@@ -1091,7 +1091,7 @@ public sealed partial class MainWindow
         ToolTip.SetTip(copy, "Planı panoya kopyalar. Başka oyuncuya yapıştırabilir ya da arkadaşına gönderebilirsin.");
         var paste = FocusButtonAsync("Yapıştır", async () =>
         {
-            if (Plan() is not { } plan || selectedId is not { } id || devCenter is null || TopLevel.GetTopLevel(devCenter)?.Clipboard is not { } clipboard) return;
+            if (Plan() is not { } plan || selectedId is not { } id || devCenter is null || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
             var text = await clipboard.GetTextAsync();
             FocusShare? share = null;
             try { share = string.IsNullOrWhiteSpace(text) ? null : JsonSerializer.Deserialize<FocusShare>(text); } catch (JsonException) { }
@@ -1335,11 +1335,11 @@ public sealed partial class MainWindow
         root.Children.Add(leftBorder);
         root.Children.Add(rightHost);
 
-        var window = new Window
+        var window = OpenPage(DevPage, new Border
         {
-            Title = "Gelişim Merkezi", Width = 1320, Height = 860, MinWidth = 1000, MinHeight = 600,
-            Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
+            CornerRadius = new CornerRadius(22), ClipToBounds = true, Background = Glass, BorderBrush = GlassBorder,
+            BorderThickness = new Thickness(1), Child = root,
+        });
         devCenter = window;
         devCenterSelect = id => Select(id);
         window.Closed += (_, _) => { devCenter = null; devCenterSelect = null; };
@@ -1347,7 +1347,6 @@ public sealed partial class MainWindow
         FillPeople();
         if (selectId is not null) Select(selectId);
         else if (peopleIds.Count > 0) Select(peopleIds[0]);
-        window.Show(this);
     }
 
     /// <summary>Opens the center once after the first Load Game of the run, when the setting asks for it.</summary>

@@ -247,8 +247,10 @@ public sealed partial class MainWindow : Window
         var shell = new Grid();
         shell.Children.Add(root);
         shell.Children.Add(BuildSearchOverlay());
-        Content = shell;
+        Content = BuildModernShell(shell);
         AddModuleTab("Players", playersHost, null);
+        // Ana Panel is the first page the owner sees; it opens once the window is on screen.
+        Opened += (_, _) => { if (!pages.ContainsKey(HomePage)) ShowHomePanel(); };
 
         modules.ItemsSource = Modules.Registered;
         modules.DisplayMemberBinding = new Binding("Title");

@@ -48,34 +48,7 @@ public static class AppTheme
     }
 
     /// <summary>What a dark-theme colour looks like in <paramref name="mode"/>.</summary>
-    public static Color Resolve(Color dark, ThemeMode mode) => mode == ThemeMode.Dark ? BlueAccent(dark) : LightPalette.Map(dark);
-
-    /// <summary>
-    /// The dark look uses a blue accent: every violet or purple colour (hue 250-300) is turned to the same lightness and
-    /// saturation in blue, so accents, tints and highlights written as purple keep their role.
-    /// </summary>
-    static readonly Dictionary<uint, Color> AccentTokens = new()
-    {
-        [Color.Parse("#7C3AED").ToUInt32()] = Color.Parse("#2563EB"),
-        [Color.Parse("#8B5CF6").ToUInt32()] = Color.Parse("#3B82F6"),
-        [Color.Parse("#6D28D9").ToUInt32()] = Color.Parse("#1D4ED8"),
-    };
-
-    static Color BlueAccent(Color c)
-    {
-        if (AccentTokens.TryGetValue(c.ToUInt32(), out var token)) return token;
-        double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
-        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), delta = max - min;
-        if (delta < 0.08) return c;
-        double h = max == r ? 60 * (((g - b) / delta) % 6) : max == g ? 60 * ((b - r) / delta + 2) : 60 * ((r - g) / delta + 4);
-        if (h < 0) h += 360;
-        if (h < 250 || h > 300) return c;
-        double l = (max + min) / 2, sat = delta / (1 - Math.Abs(2 * l - 1));
-        double nh = 217, cc = (1 - Math.Abs(2 * l - 1)) * sat, x = cc * (1 - Math.Abs(nh / 60 % 2 - 1)), m = l - cc / 2;
-        (double rr, double gg, double bb) = nh < 240 ? (0d, x, cc) : (x, 0d, cc);
-        byte B(double v) => (byte)Math.Clamp(Math.Round((v + m) * 255), 0, 255);
-        return Color.FromArgb(c.A, B(rr), B(gg), B(bb));
-    }
+    public static Color Resolve(Color dark, ThemeMode mode) => mode == ThemeMode.Dark ? ModernPalette.Map(dark) : LightPalette.Map(dark);
 
     public static void Toggle() => Set(Mode == ThemeMode.Dark ? ThemeMode.Light : ThemeMode.Dark);
 
@@ -93,6 +66,40 @@ public static class AppTheme
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Changed?.Invoke();
+    }
+}
+
+/// <summary>
+/// The dark look: a deep violet-navy page with violet-tinted surfaces, borders and text, and the purple accent kept as written.
+/// The colours that carry a role in the old blue-grey dark palette are listed; any other colour is shown as written.
+/// </summary>
+public static class ModernPalette
+{
+    static readonly Dictionary<string, string> Table = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Pages and surfaces
+        ["#0C0E14"] = "#07061A", ["#131620"] = "#13112B", ["#10131C"] = "#0F0D24", ["#181C28"] = "#1A1736", ["#161A26"] = "#161331",
+        ["#0E1119"] = "#0C0A20", ["#191D2B"] = "#1B1838", ["#22283B"] = "#26214A", ["#141722"] = "#13112B", ["#171B28"] = "#181533",
+        ["#181C29"] = "#1A1736", ["#11131C"] = "#0F0D24", ["#0E1018"] = "#0C0A20", ["#11141E"] = "#0E0C22",
+        // Borders and lines
+        ["#222738"] = "#262148", ["#2D344B"] = "#352E5E", ["#1E2333"] = "#221D40", ["#434C6B"] = "#4C4480", ["#282E42"] = "#2C2650",
+        ["#252A3D"] = "#29234A", ["#272D42"] = "#2B2550", ["#1D2130"] = "#211C3E", ["#334155"] = "#3A3266", ["#3A3F55"] = "#3E3766",
+        ["#2B3147"] = "#2F2957", ["#2C334A"] = "#302A58", ["#23293B"] = "#272146", ["#1D2233"] = "#221D40", ["#2E354D"] = "#332C5C",
+        ["#282F45"] = "#2C2650", ["#262C42"] = "#2A244E",
+        // Text
+        ["#F8FAFC"] = "#F4F2FC", ["#F1F5F9"] = "#EFEDF9", ["#E2E8F0"] = "#E2DFF2", ["#DCE2EE"] = "#DCD8EE", ["#CBD5E1"] = "#CFCAE6",
+        ["#94A3B8"] = "#9B94C4", ["#7E8BA3"] = "#8781B0", ["#64748B"] = "#6E6898", ["#475569"] = "#57517E", ["#525B72"] = "#5E5884",
+    };
+
+    public static Color Map(Color c)
+    {
+        if (c.A != 255)
+        {
+            if (c.R == 0 && c.G == 0 && c.B == 0) return c;
+            var opaque = Map(Color.FromRgb(c.R, c.G, c.B));
+            return Color.FromArgb(c.A, opaque.R, opaque.G, opaque.B);
+        }
+        return Table.TryGetValue($"#{c.R:X2}{c.G:X2}{c.B:X2}", out var hex) ? Color.Parse(hex) : c;
     }
 }
 

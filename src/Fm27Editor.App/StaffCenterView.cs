@@ -253,11 +253,7 @@ public sealed partial class MainWindow
         detail.Children.Add(DevCard("Boş kontenjan", slotBody));
         detail.Children.Add(result);
 
-        new Window
-        {
-            Title = "Personel Merkezi", Width = 820, Height = 860, MinWidth = 700, MinHeight = 600,
-            Background = UiKit.WindowBg, Content = new ScrollViewer { Content = detail }, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        }.Show(this);
+        OpenPage(StaffPage, GlassCard(new ScrollViewer { Content = detail }, 6));
 
         var players = data.Players.ToArray();
         _ = Task.Run(() => session.LoadClubs(players)).ContinueWith(task => Avalonia.Threading.Dispatcher.UIThread.Post(() =>

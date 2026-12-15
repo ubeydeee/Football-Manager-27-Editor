@@ -15,7 +15,7 @@ namespace Fm27Editor.App;
 /// </summary>
 public sealed partial class MainWindow
 {
-    Window? managerDesk;
+    AppPage? managerDesk;
     TabControl? deskTabs;
 
     static readonly PlayerPosition[] DeskPositions = [GK, DL, DC, DR, WBL, WBR, DM, ML, MC, MR, AML, AMC, AMR, ST];
@@ -477,11 +477,7 @@ public sealed partial class MainWindow
 
         Refresh();
         tabs.SelectedIndex = tab;
-        var window = new Window
-        {
-            Title = "Menajer Masası", Width = 1240, Height = 880, MinWidth = 960, MinHeight = 600,
-            Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
+        var window = OpenPage(DeskPage, GlassCard(root, 6));
         managerDesk = window;
         deskTabs = tabs;
         window.Closed += (_, _) =>
@@ -492,6 +488,5 @@ public sealed partial class MainWindow
                 if (!store.SeenYouth.Contains(x.Player.Id!.Value)) store.SeenYouth.Add(x.Player.Id!.Value);
             SaveFocus();
         };
-        window.Show(this);
     }
 }

@@ -516,11 +516,7 @@ public sealed partial class MainWindow
         root.Children.Add(leftBorder);
         root.Children.Add(right);
         FillList();
-        new Window
-        {
-            Title = "Satış Merkezi", Width = 1100, Height = 820, MinWidth = 900, MinHeight = 600,
-            Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        }.Show(this);
+        OpenPage(SalesPage, GlassCard(root, 6));
 
         var players = allPlayers.ToArray();
         _ = Task.Run(() => session.LoadClubs(players)).ContinueWith(task => Avalonia.Threading.Dispatcher.UIThread.Post(() =>

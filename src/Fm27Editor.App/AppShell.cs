@@ -366,18 +366,6 @@ public sealed partial class MainWindow
             Classes = { "accent" },
         }, "Load Game");
         loadGame.Click += async (_, _) => await ReloadGameAsync();
-        var developmentCenter = new Button
-        {
-            Content = "Gelişim Merkezi",
-            FontSize = 13.5,
-            Padding = new Thickness(14, 0),
-            MinHeight = 28,
-            Height = 28,
-            Classes = { "accent" },
-        };
-        ToolTip.SetTip(developmentCenter, "Oyuncu gelişimi ve kariyer planları");
-        developmentCenter.Click += (_, _) => ShowDevelopmentCenter(null);
-        right.Children.Add(developmentCenter);
         var training = new Button { Content = "Antrenman Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
         ToolTip.SetTip(training, "Fikstüre, taktiksel anlayışa ve morale göre antrenman planı; oyundaki takvime uygulanır");
         training.Click += (_, _) => ShowTrainingCenter();
@@ -386,22 +374,6 @@ public sealed partial class MainWindow
         ToolTip.SetTip(assistant, "Rakip analizi, oyuncu talimatları ve maç hazırlığı");
         assistant.Click += (_, _) => ShowAssistant();
         right.Children.Add(assistant);
-        var sales = new Button { Content = "Satış Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
-        ToolTip.SetTip(sales, "Oyuncularını oyundaki değerleriyle uygun alıcılara sat");
-        sales.Click += (_, _) => ShowSalesCenter();
-        right.Children.Add(sales);
-        var staffCenter = new Button { Content = "Personel Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
-        ToolTip.SetTip(staffCenter, "Teknik heyeti toplu kov, görev başına kadro belirle ve en iyi işsiz personeli al");
-        staffCenter.Click += (_, _) => ShowStaffCenter();
-        right.Children.Add(staffCenter);
-        var loans = new Button { Content = "Kiralama Merkezi", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
-        ToolTip.SetTip(loans, "Oyuncularını ilk 11 oynayacakları, tesisi iyi kulüplere kirala");
-        loans.Click += (_, _) => ShowLoanCenter();
-        right.Children.Add(loans);
-        var desk = new Button { Content = "Menajer Masası", FontSize = 13.5, Padding = new Thickness(14, 0), MinHeight = 28, Height = 28 };
-        ToolTip.SetTip(desk, "Brifing, kadro derinliği, transfer hedefi, kiralıktakiler ve altyapı radarı");
-        desk.Click += (_, _) => ShowManagerDesk();
-        right.Children.Add(desk);
         right.Children.Add(github);
         right.Children.Add(loadGame);
 
