@@ -61,7 +61,8 @@ public static partial class Loc
     }
 
     // A financial balance and a player's balance are different FM concepts.
-    public static string Attribute(string english) => english == "Balance" ? T(english, "Thăng bằng") : S(english);
+    public static string Attribute(string english) => english != "Balance" ? S(english)
+        : LanguageSetting.Current == AppLanguage.Turkish ? "Denge" : T(english, "Thăng bằng");
 
     public static string KitColour(string english) => english switch
     {

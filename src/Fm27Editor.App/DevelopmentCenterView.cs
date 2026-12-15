@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         Child = new StackPanel
         {
             Spacing = 8,
-            Children = { new TextBlock { Text = title.ToUpperInvariant(), FontSize = 11.5, FontWeight = FontWeight.Bold, Foreground = DevPurple, LetterSpacing = 0.5 }, body },
+            Children = { new TextBlock { Text = title.ToUpper(Loc.FormatCulture), FontSize = 11.5, FontWeight = FontWeight.Bold, Foreground = DevPurple, LetterSpacing = 0.5 }, body },
         },
     };
 
