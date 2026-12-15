@@ -494,17 +494,17 @@ public sealed partial class MainWindow
         for (int k = 0; k < Math.Min(6, templates.Count); k++)
         {
             int index = k;
-            var b = new Button { Content = templates[k].Name, FontSize = 11.5, Height = 28, Padding = new Thickness(11, 0), CornerRadius = new CornerRadius(14), Margin = new Thickness(0, 0, 6, 6), BorderThickness = new Thickness(0) };
-            b.Click += (_, _) => { chosenTemplate = index; PaintChips(); };
-            chipButtons.Add(b);
-            chipPanel.Children.Add(b);
+            var chipButton = new Button { Content = templates[k].Name, FontSize = 11.5, Height = 28, Padding = new Thickness(11, 0), CornerRadius = new CornerRadius(14), Margin = new Thickness(0, 0, 6, 6), BorderThickness = new Thickness(0) };
+            chipButton.Click += (_, _) => { chosenTemplate = index; PaintChips(); };
+            chipButtons.Add(chipButton);
+            chipPanel.Children.Add(chipButton);
         }
         PaintChips();
         var who = new ComboBox { ItemsSource = candidates.Select(p => $"{p.DisplayName} · {p.CurrentAbility}/{p.PotentialAbility}{(PlanFor(p) is null ? "" : " · planlı")}").ToList(), SelectedIndex = candidates.Count > 0 ? 0 : -1, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 40 };
         var quickStatus = HomeText("", 11.5, Muted);
         quickStatus.TextWrapping = TextWrapping.Wrap;
-        var start = new Button { Content = "Planı başlat", Classes = { "accent" }, Height = 42, CornerRadius = new CornerRadius(12), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, IsEnabled = candidates.Count > 0 && templates.Count > 0 };
-        start.Click += async (_, _) =>
+        var startPlan = new Button { Content = "Planı başlat", Classes = { "accent" }, Height = 42, CornerRadius = new CornerRadius(12), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, IsEnabled = candidates.Count > 0 && templates.Count > 0 };
+        startPlan.Click += async (_, _) =>
         {
             if (who.SelectedIndex < 0 || who.SelectedIndex >= candidates.Count || templates.Count == 0) return;
             var target = candidates[who.SelectedIndex];
@@ -521,7 +521,7 @@ public sealed partial class MainWindow
             }
             catch (Exception ex) { quickStatus.Text = UserMessage.For(ex); }
         };
-        var quickCard = HomeCard(new StackPanel { Spacing = 10, Children = { HomeText("Hızlı plan", 17, null, FontWeight.SemiBold), chipPanel, who, start, quickStatus } }, 20, 18);
+        var quickCard = HomeCard(new StackPanel { Spacing = 10, Children = { HomeText("Hızlı plan", 17, null, FontWeight.SemiBold), chipPanel, who, startPlan, quickStatus } }, 20, 18);
 
         // ---- money ----
         long? balance = Money(ClubField.Balance), transfer = Money(ClubField.TransferBudgetRemaining), transferSeason = Money(ClubField.TransferBudgetSeason), wageBudget = Money(ClubField.WageBudget), wageUsed = Money(ClubField.WageUsed);
