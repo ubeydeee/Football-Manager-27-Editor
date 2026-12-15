@@ -109,6 +109,11 @@ public sealed partial class MainWindow
     /// <summary>Wraps the editor's own screens and puts the menu and the page host around them.</summary>
     Control BuildModernShell(Control editor)
     {
+        loanCheck = p =>
+        {
+            try { return backend.Data is not null && backend.Session.ReadLoan(p) is not null; }
+            catch (Exception) { return false; }
+        };
         pageHost = new Grid();
         var editorFrame = new Border
         {

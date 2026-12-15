@@ -127,6 +127,7 @@ public sealed partial class MainWindow
         var spark = new Polyline { Stroke = Brushes.White, StrokeThickness = 3, StrokeLineCap = PenLineCap.Round, Points = new Points { new Point(0, 56), new Point(30, 50), new Point(60, 44), new Point(90, 34), new Point(120, 30), new Point(150, 16), new Point(180, 8) }, Width = 180, Height = 64 };
         var heroBottom = new DockPanel();
         DockPanel.SetDock(spark, Dock.Right);
+        spark.IsVisible = gain > 0;
         heroBottom.Children.Add(spark);
         heroBottom.Children.Add(new StackPanel
         {
@@ -199,6 +200,7 @@ public sealed partial class MainWindow
             var open = new Button
             {
                 Background = Brushes.Transparent, Padding = new Thickness(0), BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Height = double.NaN, VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
                 Content = new StackPanel
                 {
                     Spacing = 7,
@@ -263,7 +265,7 @@ public sealed partial class MainWindow
             row.Children.Add(iconBox);
             row.Children.Add(tag);
             row.Children.Add(new StackPanel { Margin = new Thickness(12, 0), VerticalAlignment = VerticalAlignment.Center, Children = { HomeText(q.Title, 13, null, FontWeight.SemiBold), HomeText(q.Sub, 11.5, Muted) } });
-            var item = new Button { Background = UiKit.Brush("#09FFFFFF"), CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 8), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, BorderThickness = new Thickness(0), Content = row };
+            var item = new Button { Background = UiKit.Brush("#09FFFFFF"), CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 8), Height = double.NaN, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, BorderThickness = new Thickness(0), Content = row };
             var action = q.Open;
             item.Click += (_, _) => action?.Invoke();
             queueList.Children.Add(item);

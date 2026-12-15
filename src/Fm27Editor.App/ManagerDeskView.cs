@@ -21,8 +21,14 @@ public sealed partial class MainWindow
     static readonly PlayerPosition[] DeskPositions = [GK, DL, DC, DR, WBL, WBR, DM, ML, MC, MR, AML, AMC, AMR, ST];
 
     /// <summary>Contracted to one team but playing for another.</summary>
+    /// <summary>Set by the editor window: whether the game holds an active loan for the player. Without it the team check alone decides.</summary>
+    static Func<PlayerRecord, bool>? loanCheck;
+
+    /// <summary>Contracted to one team, playing for another, and the game holds a loan contract for it (a youth or reserve
+    /// team of the same club is not a loan).</summary>
     static bool OnLoan(PlayerRecord p) =>
-        p.PlayingTeamAddress is { } playing and not 0 && p.ContractTeamAddress is { } contract and not 0 && playing != contract;
+        p.PlayingTeamAddress is { } playing and not 0 && p.ContractTeamAddress is { } contract and not 0 && playing != contract
+        && (loanCheck?.Invoke(p) ?? true);
 
     sealed record DepthSlot(PlayerPosition Slot, int Count, List<SquadPlayer> Options, List<string> Warnings);
 
