@@ -70,39 +70,8 @@ public sealed partial class MainWindow
         fire.IsEnabled = false;
         bool armed = false;
 
-        var counts = new Dictionary<byte, NumericUpDown>();
-        var haveLabels = new Dictionary<byte, TextBlock>();
-        var quota = new Grid { ColumnDefinitions = new ColumnDefinitions("280,80,*"), Margin = new Thickness(0, 4) };
-        int row = 0;
-        foreach (var (job, name, _, _) in StaffCenterJobs)
-        {
-            quota.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var label = DevText(name, 13, UiKit.TextPrimary);
-            label.VerticalAlignment = VerticalAlignment.Center;
-            var box = new NumericUpDown { Minimum = 0, Maximum = 30, Increment = 1, FormatString = "0", ClipValueToMinMax = true, ShowButtonSpinner = false, AllowSpin = true, Width = 64, MinWidth = 64, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2) };
-            box.ValueChanged += (_, _) => { if (loadingCounts) return; store.StaffQuota[Key(job)] = (int)(box.Value ?? 0); SaveFocus(); };
-            var have = DevText("", 12, UiKit.TextMuted);
-            have.VerticalAlignment = VerticalAlignment.Center;
-            have.Margin = new Thickness(10, 0, 0, 0);
-            Grid.SetRow(label, row); Grid.SetRow(box, row); Grid.SetRow(have, row);
-            Grid.SetColumn(box, 1); Grid.SetColumn(have, 2);
-            quota.Children.Add(label); quota.Children.Add(box); quota.Children.Add(have);
-            counts[job] = box; haveLabels[job] = have;
-            row++;
-        }
-        void LoadCounts()
-        {
-            loadingCounts = true;
-            foreach (var (job, _, def, youthDef) in StaffCenterJobs)
-                counts[job].Value = store.StaffQuota.TryGetValue(Key(job), out var saved) ? saved : Youth() ? youthDef : def;
-            loadingCounts = false;
-        }
-        LoadCounts();
-        var onlyMissing = new CheckBox { Content = "Kulüpteki personeli say, sadece eksik kadar al", IsChecked = true };
         var gameToday = session.ReadGameDate() ?? DateOnly.FromDateTime(DateTime.Today);
         var expiryBox = new DateBox { Text = DateSetting.Format(new DateOnly(gameToday.Year + 2, 6, 30)), Width = 140 };
-        var hire = FocusButton("En iyi işsizleri al ve görevlendir", () => { });
-        hire.IsEnabled = false;
         var result = new StackPanel { Spacing = 2 };
         var fill = FocusButton("Boş kontenjanları en ucuzlarla doldur", () => { });
         fill.IsEnabled = false;
@@ -164,15 +133,12 @@ public sealed partial class MainWindow
                 current.Children.Add(DevText($"{StaffCenterJobName(g.Key)} ({g.Count()}): " + string.Join(", ", g.Select(x => x.Staff.DisplayName)), 12.5, UiKit.TextSecondary));
             if (Youth() && youth is null && club is not null) current.Children.Add(DevText("Kulübün U19 takımı bulunamadı.", 12.5, UiKit.TextMuted));
             else if (ours.Count == 0) current.Children.Add(DevText(Youth() ? "U19 takımında teknik personel yok." : "Kulüpte senden başka teknik personel yok.", 12.5, UiKit.TextMuted));
-            foreach (var (job, _, _, _) in StaffCenterJobs)
-                haveLabels[job].Text = $"takımda {ours.Count(x => x.Staff.JobCode == job)}";
             foreach (var (slotName, jobs, _, _) in StaffCenterSlots)
                 slotHave[slotName].Text = $"takımda {ours.Count(x => x.Staff.JobCode is { } j && jobs.Contains((byte)j))}";
             armed = false;
             fire.Content = Youth() ? "Bütün U19 teknik heyetini kov" : "Bütün teknik heyeti kov";
             fire.IsEnabled = ours.Count > 0;
-            hire.IsEnabled = club is not null && (!Youth() || youth is not null);
-            fill.IsEnabled = hire.IsEnabled;
+            fill.IsEnabled = club is not null && (!Youth() || youth is not null);
         }
 
         // keepStatus: a reload after an action leaves that action's result line in place.
@@ -212,7 +178,7 @@ public sealed partial class MainWindow
             if (!DateBox.TryParse(expiryBox.Text, out var expiry)) { status.Text = Loc.F("Enter the contract end as {0}", DateSetting.Hint); return; }
             DateOnly today;
             try { today = Today(); } catch (Exception ex) { status.Text = UserMessage.For(ex); return; }
-            hire.IsEnabled = false; fill.IsEnabled = false;
+            fill.IsEnabled = false;
             teamBox.IsEnabled = false;
             await Reload();
             var ours = Ours(today);
@@ -265,9 +231,6 @@ public sealed partial class MainWindow
             teamBox.IsEnabled = true;
         }
 
-        hire.Click += async (_, _) => await SignRun("En iyi işsizleri al", ours => StaffCenterJobs.Select(j =>
-            (j.Job, (int)(counts[j.Job].Value ?? 0) - (onlyMissing.IsChecked == true ? ours.Count(x => x.Staff.JobCode == j.Job) : 0), j.Name)), cheapest: false);
-
         // The board's slots: the game shows each group as filled/allowed; what is left is filled with the cheapest people.
         // Goalkeeping and fitness coaches count in the coaches' group but the gaps are filled with ordinary coaches.
         fill.Click += async (_, _) => await SignRun("Boş kontenjanları doldur", ours => StaffCenterSlots.Select(g =>
@@ -282,15 +245,9 @@ public sealed partial class MainWindow
         fireBody.Children.Add(DevText("Sözleşmeler dünkü tarihle biter; tazminat ödenmez, oyun Devam'da hepsini bırakır. Sen kalırsın. U19 seçiliyken sadece U19 heyeti gider.", 12, UiKit.TextMuted));
         fireBody.Children.Add(fire);
         detail.Children.Add(DevCard("Teknik heyet", fireBody));
-        var hireBody = new StackPanel { Spacing = 6 };
-        hireBody.Children.Add(quota);
-        hireBody.Children.Add(onlyMissing);
-        hireBody.Children.Add(FocusRow(FocusLabel("Sözleşme bitişi"), expiryBox));
-        hireBody.Children.Add(DevText("Futbol Direktörü, Teknik Direktör, Kiralık Sorumlusu, doktorlar, Baş Performans Analisti ve U19 menajeri henüz atanamıyor.", 12, UiKit.TextMuted));
-        hireBody.Children.Add(hire);
-        detail.Children.Add(DevCard("Görev başına kadro", hireBody));
         var slotBody = new StackPanel { Spacing = 6 };
         slotBody.Children.Add(slots);
+        slotBody.Children.Add(FocusRow(FocusLabel("Sözleşme bitişi"), expiryBox));
         slotBody.Children.Add(DevText("Oyunun Teknik Ekip ekranındaki izin verilen sayıyı yaz (8/10 ise 10). Kalan boşluk en düşük itibarlı, en ucuz işsizlerle dolar; antrenör boşlukları genel antrenörle dolar.", 12, UiKit.TextMuted));
         slotBody.Children.Add(fill);
         detail.Children.Add(DevCard("Boş kontenjan", slotBody));
@@ -312,7 +269,7 @@ public sealed partial class MainWindow
             else if (status.Text == "Kulüp okunuyor…") status.Text = "";
             Refresh();
         }));
-        teamBox.SelectionChanged += (_, _) => { LoadCounts(); LoadSlots(); result.Children.Clear(); Refresh(); };
+        teamBox.SelectionChanged += (_, _) => { LoadSlots(); result.Children.Clear(); Refresh(); };
         _ = Reload();
     }
 }
