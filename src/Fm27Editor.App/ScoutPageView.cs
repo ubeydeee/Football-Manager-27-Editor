@@ -37,6 +37,7 @@ public sealed partial class MainWindow
         public double MaxPriceMillions;
         public bool HideMine = true, HideLoaned = true, HideAgreed = true;
         public List<ScoutRule> Rules = [];
+        public int Sort, MinMinutes;
         public int? SelectedId;
     }
 
@@ -146,6 +147,21 @@ public sealed partial class MainWindow
         ulong? myClub = MyClubAddress();
         Gender? myGender = myClub is { } mc ? all.FirstOrDefault(p => p.Club?.Address == mc)?.Gender : null;
         var shortlist = ReadScoutShortlist();
+        // Season statistics (all competitive games), read once per player while the page is open; null = no games this season.
+        var statsReader = session.PlayerStats;
+        var statsCache = new Dictionary<ulong, PlayerSeasonStats?>();
+        PlayerSeasonStats? StatsOf(PlayerRecord p)
+        {
+            if (!statsReader.Available) return null;
+            lock (statsCache)
+            {
+                if (statsCache.TryGetValue(p.Address, out var known)) return known;
+                PlayerSeasonStats? read = null;
+                try { read = statsReader.Read(p, StatsScope.Competitive); } catch (Exception) { }
+                statsCache[p.Address] = read;
+                return read;
+            }
+        }
         long? budget = null;
         if (myClub is { } club) try { budget = session.ClubFields.Read(club, ClubField.TransferBudgetRemaining); } catch (Exception) { }
 
@@ -200,6 +216,7 @@ public sealed partial class MainWindow
         var minPa = Num(0, 200, st.MinPa);
         var maxPrice = new NumericUpDown { Minimum = 0, Maximum = 1000, Value = (decimal)st.MaxPriceMillions, Increment = 1, FormatString = "0.#", Height = 34, HorizontalAlignment = HorizontalAlignment.Stretch };
         var position = new ComboBox { ItemsSource = new[] { "Hepsi" }.Concat(DeskPositions.Select(PositionTr)).ToList(), SelectedIndex = st.Position, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 34 };
+        var minMinutes = new NumericUpDown { Minimum = 0, Maximum = 6000, Value = st.MinMinutes, Increment = 90, FormatString = "0", Height = 34, HorizontalAlignment = HorizontalAlignment.Stretch };
         var hideMine = new CheckBox { Content = "Kulübümü gizle", IsChecked = st.HideMine };
         var hideLoaned = new CheckBox { Content = "Kiralıkta oynayanları gizle", IsChecked = st.HideLoaned };
         var hideAgreed = new CheckBox { Content = "Başka yerle anlaşmışları gizle", IsChecked = st.HideAgreed };
@@ -275,6 +292,7 @@ public sealed partial class MainWindow
                 Section("EN AZ CA · EN AZ PA", Pair(minCa, minPa)),
                 Section("EN FAZLA FİYAT (MİLYON £, 0 = SINIR YOK)", maxPrice),
                 Section("ÖZELLİKLER", rulesPanel, pickAttrs),
+                Section("BU SEZON EN AZ DAKİKA (RESMİ MAÇLAR)", minMinutes),
                 Section("DURUM", hideMine, hideLoaned, hideAgreed),
             },
         };
@@ -288,15 +306,15 @@ public sealed partial class MainWindow
         filterCard.Margin = new Thickness(0, 0, 16, 0);
 
         // ---- results ----
-        const string Cols = "44,2*,44,62,46,46,1.3*,80,80,64,1.6*,54";
+        const string Cols = "44,2*,40,58,42,42,1.2*,72,72,48,86,44,1.3*,46";
         Grid HeaderRow()
         {
             var g = new Grid { ColumnDefinitions = new ColumnDefinitions(Cols), Margin = new Thickness(12, 0, 12, 6) };
-            string[] titles = ["", "Oyuncu", "Yaş", "Mevki", "CA", "PA", "En iyi rol", "Değer", "İstenen", "Biter", "Durum", "Puan"];
+            string[] titles = ["", "Oyuncu", "Yaş", "Mevki", "CA", "PA", "En iyi rol", "Değer", "İstenen", "Biter", "Maç·Gol·Ast", "Ort.", "Durum", "Puan"];
             for (int i = 0; i < titles.Length; i++)
             {
                 var t = HomeText(titles[i], 11, Muted, FontWeight.SemiBold);
-                if (i is 7 or 8 or 11) t.HorizontalAlignment = HorizontalAlignment.Right;
+                if (i is 7 or 8 or 11 or 13) t.HorizontalAlignment = HorizontalAlignment.Right;
                 t.Margin = new Thickness(0, 0, 8, 0);
                 Grid.SetColumn(t, i);
                 g.Children.Add(t);
@@ -305,7 +323,16 @@ public sealed partial class MainWindow
         }
         var list = new StackPanel { Spacing = 2 };
         var resultTitle = HomeText("", 13.5, null, FontWeight.SemiBold);
-        var resultHead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(12, 0, 12, 10), Children = { resultTitle, status } };
+        var sortBox = new ComboBox
+        {
+            ItemsSource = new[] { "Sırala: öneri puanı", "Sırala: ortalama puan", "Sırala: gol", "Sırala: asist", "Sırala: gol + asist / 90 dk", "Sırala: dakika", "Sırala: xG" },
+            SelectedIndex = st.Sort, Height = 32, MinWidth = 200, FontSize = 12.5, IsEnabled = statsReader.Available,
+        };
+        var resultTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center, Children = { resultTitle, status } };
+        var resultHead = new DockPanel { Margin = new Thickness(12, 0, 12, 10) };
+        DockPanel.SetDock(sortBox, Dock.Right);
+        resultHead.Children.Add(sortBox);
+        resultHead.Children.Add(resultTitleRow);
         var resultBody = new DockPanel();
         var headerRow = HeaderRow();
         DockPanel.SetDock(resultHead, Dock.Top);
@@ -408,6 +435,48 @@ public sealed partial class MainWindow
             money.Children.Add(Kv("Sözleşme", p.Club is null ? "yok" : p.Contract?.Expires is { } e ? DateSetting.Format(e) : "?"));
             if (r.Contract?.ReleaseFee is { } rf) money.Children.Add(Kv("Serbest kalma maddesi", SaleMoney(rf)));
             if (r.Contract?.LoanOption is { } lo) money.Children.Add(Kv("Kiralık satın alma opsiyonu", SaleMoney(lo)));
+            var statsBlock = new StackPanel { Spacing = 8, Children = { HomeText("BU SEZON · RESMİ MAÇLAR", 10.5, Muted, FontWeight.Bold) } };
+            var seasonStats = StatsOf(p);
+            if (!statsReader.Available) statsBlock.Children.Add(HomeText("Bu oyun sürümünde istatistikler okunamıyor.", 12, Muted));
+            else if (seasonStats is not { Appearances: > 0 } ss) statsBlock.Children.Add(HomeText("Bu sezon henüz resmi maçı yok.", 12, Muted));
+            else
+            {
+                bool gk = BestPosition(p) == PlayerPosition.Goalkeeper;
+                var statTiles = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
+                (string K, string V)[] cells =
+                [
+                    ("Maç", ss.Substitute > 0 ? $"{ss.Starts} ({ss.Substitute})" : $"{ss.Starts}"),
+                    gk ? ("Gol yemedi", $"{ss.CleanSheets}") : ("Gol", $"{ss.Goals}"),
+                    gk ? ("Yenilen", $"{ss.Conceded}") : ("Asist", $"{ss.Assists}"),
+                    ("Ort. puan", ss.AverageRating is { } ar ? ar.ToString("0.00", CultureInfo.InvariantCulture) : "—"),
+                ];
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    var tile = new Border
+                    {
+                        CornerRadius = new CornerRadius(12), Background = UiKit.Brush("#10FFFFFF"), Padding = new Thickness(4, 7), Margin = new Thickness(i == 0 ? 0 : 3, 0, i == 3 ? 0 : 3, 0),
+                        Child = new StackPanel { Children = { new TextBlock { Text = cells[i].K, FontSize = 10, Foreground = Muted, HorizontalAlignment = HorizontalAlignment.Center }, new TextBlock { Text = cells[i].V, FontSize = 16, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center } } },
+                    };
+                    Grid.SetColumn(tile, i);
+                    statTiles.Children.Add(tile);
+                }
+                statsBlock.Children.Add(statTiles);
+                var lines = new List<string> { $"{ss.Minutes} dk" };
+                if (!gk && ss.Minutes >= 90) lines.Add($"90 dk'da {ss.Per90(ss.Goals + ss.Assists).ToString("0.00", CultureInfo.InvariantCulture)} gol+asist");
+                if (ss.ExpectedGoals is > 0 || ss.ExpectedAssists is > 0) lines.Add($"xG {ss.ExpectedGoals?.ToString("0.00", CultureInfo.InvariantCulture)} · xA {ss.ExpectedAssists?.ToString("0.00", CultureInfo.InvariantCulture)}");
+                if (ss.Detail("shots") is > 0 and var shots) lines.Add($"şut {shots} ({ss.Detail("shotsOnTarget")} isabet)");
+                if (ss.Detail("passesAttempted") is > 0 and var att && ss.Detail("passesCompleted") is { } cmp) lines.Add($"pas isabeti %{100.0 * cmp / att:0}");
+                if (ss.PlayerOfTheMatch > 0) lines.Add($"maçın oyuncusu {ss.PlayerOfTheMatch}");
+                if (ss.Yellow + ss.Red > 0) lines.Add($"kart {ss.Yellow} sarı" + (ss.Red > 0 ? $", {ss.Red} kırmızı" : ""));
+                var more = HomeText(string.Join(" · ", lines), 11.5, UiKit.Brush("#CFCAE6"));
+                more.TextWrapping = TextWrapping.Wrap;
+                more.TextTrimming = TextTrimming.None;
+                statsBlock.Children.Add(more);
+                PlayerSeasonStats? league = null;
+                try { league = statsReader.Read(p, StatsScope.League); } catch (Exception) { }
+                if (league is { Appearances: > 0 } lg && lg.Appearances != ss.Appearances)
+                    statsBlock.Children.Add(HomeText($"Ligde: {lg.Appearances} maç, {lg.Goals} gol, {lg.Assists} asist" + (lg.AverageRating is { } la ? $", ort. {la.ToString("0.00", CultureInfo.InvariantCulture)}" : ""), 11.5, Muted));
+            }
             var reasons = HomeText(r.Bargains.Count > 0 ? string.Join(" · ", r.Bargains) : r.ValueSource, 11.5, UiKit.Brush(r.Bargains.Count > 0 ? "#86EFAC" : "#94A3B8"));
             reasons.TextWrapping = TextWrapping.Wrap;
             reasons.TextTrimming = TextTrimming.None;
@@ -440,7 +509,7 @@ public sealed partial class MainWindow
             buttons.Children.Add(star);
             buttons.Children.Add(open);
 
-            var profileBody = new StackPanel { Spacing = 14, Children = { head, tagWrap, tiles, attrs, money, reasons } };
+            var profileBody = new StackPanel { Spacing = 14, Children = { head, tagWrap, tiles, statsBlock, attrs, money, reasons } };
             var dock = new DockPanel();
             DockPanel.SetDock(buttons, Dock.Bottom);
             buttons.Margin = new Thickness(0, 12, 0, 0);
@@ -476,8 +545,11 @@ public sealed partial class MainWindow
             var tagPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, ClipToBounds = true };
             foreach (var t in TagsOf(r).Take(2)) tagPanel.Children.Add(t);
             if (tagPanel.Children.Count == 0) tagPanel.Children.Add(HomeText("—", 11, Muted));
-            Put(tagPanel, 10);
-            Put(HomeText($"{r.Score:0}", 13, r.Bargains.Count > 0 && r.Agreed.Length == 0 && !r.OnLoan ? UiKit.Brush("#86EFAC") : null, FontWeight.Bold), 11, true);
+            var season = StatsOf(p);
+            Put(HomeText(season is { Appearances: > 0 } ? $"{season.Appearances} · {season.Goals} · {season.Assists}" : "—", 12, season is { Appearances: > 0 } ? null : Muted), 10);
+            Put(HomeText(season?.AverageRating is { } avg ? avg.ToString("0.00", CultureInfo.InvariantCulture) : "—", 12.5, season?.AverageRating is >= 7.2 ? UiKit.Brush("#86EFAC") : season?.AverageRating is null ? Muted : null, FontWeight.SemiBold), 11, true);
+            Put(tagPanel, 12);
+            Put(HomeText(r.Rank is { } rank && sortBox.SelectedIndex > 0 ? (Math.Abs(rank - Math.Round(rank)) < 0.001 ? $"{rank:0}" : rank.ToString("0.00", CultureInfo.InvariantCulture)) : $"{r.Score:0}", 13, r.Bargains.Count > 0 && r.Agreed.Length == 0 && !r.OnLoan ? UiKit.Brush("#86EFAC") : null, FontWeight.Bold), 13, true);
             var frame = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 6), Background = index % 2 == 1 ? UiKit.Brush("#05FFFFFF") : Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Child = g };
             ToolTip.SetTip(frame, r.Bargains.Count > 0 ? string.Join("\n", r.Bargains) : null);
             var click = HomeClickable(frame, () =>
@@ -504,8 +576,24 @@ public sealed partial class MainWindow
             st.HideMine = hideMine.IsChecked == true;
             st.HideLoaned = hideLoaned.IsChecked == true;
             st.HideAgreed = hideAgreed.IsChecked == true;
+            st.MinMinutes = (int)(minMinutes.Value ?? 0);
+            st.Sort = Math.Max(0, sortBox.SelectedIndex);
+            int minimumMinutes = st.MinMinutes;
+            int sort = st.Sort;
+            Func<PlayerRecord, double?>? rankBy = sort switch
+            {
+                1 => p => StatsOf(p) is { AverageRating: { } a } s1 && s1.Minutes >= Math.Max(minimumMinutes, 270) ? a : null,
+                2 => p => StatsOf(p)?.Goals,
+                3 => p => StatsOf(p)?.Assists,
+                4 => p => StatsOf(p) is { } s4 && s4.Minutes >= Math.Max(minimumMinutes, 450) ? s4.Per90(s4.Goals + s4.Assists) : null,
+                5 => p => StatsOf(p)?.Minutes,
+                6 => p => StatsOf(p)?.ExpectedGoals,
+                _ => null,
+            };
             return new ScoutCriteria
             {
+                Extra = minimumMinutes > 0 ? p => StatsOf(p) is { } sm && sm.Minutes >= minimumMinutes : null,
+                RankBy = rankBy,
                 Name = st.Name,
                 MinAge = Math.Min(st.MinAge, st.MaxAge), MaxAge = Math.Max(st.MinAge, st.MaxAge), MinCa = st.MinCa, MinPa = st.MinPa,
                 Position = st.Position > 0 ? DeskPositions[st.Position - 1] : null,
@@ -544,7 +632,7 @@ public sealed partial class MainWindow
                 resultTitle.Text = $"{tabName}: {result.Matched:N0} oyuncu";
                 status.Text = rows.Count == 0
                     ? "Bu şartlara uyan oyuncu yok; yaş, fiyat ya da özellik sınırlarını genişlet."
-                    : $"en iyi {rows.Count} gösteriliyor · puan: %55 rol uyumu, %30 potansiyel, %15 fiyat";
+                    : $"en iyi {rows.Count} gösteriliyor · " + (criteria.RankBy is null ? "puan: %55 rol uyumu, %30 potansiyel, %15 fiyat" : "istatistiğe göre sıralı (bu sezon, resmi maçlar)");
                 var pick = rows.FirstOrDefault(r => r.Player.Id == st.SelectedId) ?? rows.FirstOrDefault();
                 if (pick is not null) ShowProfile(pick);
                 else profileHost.Child = HomeText("Listeden bir oyuncu seç.", 13, Muted);
@@ -565,9 +653,11 @@ public sealed partial class MainWindow
         }
         PaintTabs();
         apply.Click += (_, _) => search();
+        sortBox.SelectionChanged += (_, _) => search();
         nameBox.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) search(); };
         reset.Click += (_, _) =>
         {
+            minMinutes.Value = 0;
             minAge.Value = 15; maxAge.Value = 45; minCa.Value = 0; minPa.Value = 0; maxPrice.Value = 0; position.SelectedIndex = 0;
             hideMine.IsChecked = true; hideLoaned.IsChecked = true; hideAgreed.IsChecked = true; nameBox.Text = "";
             st.Rules.Clear();

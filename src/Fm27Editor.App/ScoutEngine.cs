@@ -43,6 +43,10 @@ public sealed partial class MainWindow
         public bool TransferListedOnly { get; init; }
         /// <summary>Only players whose club offers them on loan.</summary>
         public bool LoanListedOnly { get; init; }
+        /// <summary>An extra test on top of the filters (the Gözlem page's minimum minutes); evaluated on one thread.</summary>
+        public Func<PlayerRecord, bool>? Extra { get; init; }
+        /// <summary>When set, rows are ranked by this value (null last) instead of the recommendation score; evaluated on one thread.</summary>
+        public Func<PlayerRecord, double?>? RankBy { get; init; }
         public ScoutGoal Goal { get; init; } = ScoutGoal.Balanced;
         public IReadOnlySet<int>? OnlyIds { get; init; }
         /// <summary>When set, the search ranks by likeness to this player instead of role fit.</summary>
@@ -98,6 +102,10 @@ public sealed partial class MainWindow
         public bool Shortlisted { get; set; }
         public string Changes { get; set; } = "";
         public string BargainText => string.Join(" · ", Bargains);
+        /// <summary>The value of <see cref="ScoutCriteria.RankBy"/> for this row.</summary>
+        public double? Rank { get; set; }
+        /// <summary>The ordering key: <see cref="Rank"/> when ranking by it, else <see cref="Score"/>.</summary>
+        public double Order(ScoutCriteria c) => c.RankBy is null ? Score : Rank ?? double.MinValue;
     }
 
     internal sealed record ScoutResult(IReadOnlyList<ScoutRow> Rows, int Matched, double? SquadBest);
@@ -374,7 +382,7 @@ public sealed partial class MainWindow
             string AgreedText(PlayerRecord p) =>
                 agreed.TryGetValue(p.Id!.Value, out var move) ? move : p.PendingContractAddress != 0 ? "Yeni sözleşme üzerinde anlaşmış" : "";
             var matched = all.Where(p => Matches(p, c, today, myClub, gender)).GroupBy(p => p.Id).Select(g => g.First())
-                .Where(p => !c.HideAgreed || AgreedText(p).Length == 0).ToList();
+                .Where(p => !c.HideAgreed || AgreedText(p).Length == 0).Where(p => c.Extra is null || c.Extra(p)).ToList();
             ct.ThrowIfCancellationRequested();
             var index = new PriceIndex(all);
             var scored = matched.AsParallel().WithCancellation(ct).Select(p =>
@@ -393,13 +401,16 @@ public sealed partial class MainWindow
                 return row;
             }).ToList();
 
+            if (c.RankBy is { } rankBy)
+                foreach (var row in scored) { ct.ThrowIfCancellationRequested(); row.Rank = rankBy(row.Player); }
+
             bool needsContracts = c.ReleaseClauseOnly || c.MaxReleaseClause > 0 || c.BargainsOnly || c.TransferListedOnly || c.LoanListedOnly;
             List<ScoutRow> rows;
             if (needsContracts)
             {
                 foreach (var row in scored) { ct.ThrowIfCancellationRequested(); ReadContract(row, contracts); }
                 scored.AsParallel().WithCancellation(ct).ForAll(row => Appraise(row, c, index));
-                rows = scored.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Score).Take(MaxRows).ToList();
+                rows = scored.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Order(c)).Take(MaxRows).ToList();
             }
             else
             {
@@ -412,10 +423,10 @@ public sealed partial class MainWindow
                 }
                 // A known asking price over the limit rules the player out here; the clause filter finds those with a cheaper clause.
                 rows = scored.Where(r => c.MaxValue <= 0 || r.Price is not { } known || known <= c.MaxValue)
-                    .OrderByDescending(r => r.Score).Take(MaxRows * 2).ToList();
+                    .OrderByDescending(r => r.Order(c)).Take(MaxRows * 2).ToList();
                 foreach (var row in rows) { ct.ThrowIfCancellationRequested(); ReadContract(row, contracts); }
                 rows.AsParallel().WithCancellation(ct).ForAll(row => Appraise(row, c, index));
-                rows = rows.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Score).Take(MaxRows).ToList();
+                rows = rows.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Order(c)).Take(MaxRows).ToList();
             }
 
             double? squadBest = null;
