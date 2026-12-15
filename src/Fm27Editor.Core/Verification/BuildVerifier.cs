@@ -668,11 +668,19 @@ public static class BuildVerifier
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             var players = new PlayerRepository(memory, profile, game.ModuleBase).LoadAll();
-            var clubs = ClubDirectory.FromPlayers(memory, players, profile, game.ModuleBase).ToDictionary(c => c.Id ?? -1, c => c);
+            // First entry per ID: a save can hold two objects with one ID (Game Pass 27.2.0 threw on ID 5704214), and the
+            // fixtures only need one of them to compare against.
+            static Dictionary<int, T> ById<T>(IEnumerable<T> items, Func<T, int> id)
+            {
+                var map = new Dictionary<int, T>();
+                foreach (var item in items) map.TryAdd(id(item), item);
+                return map;
+            }
+            var clubs = ById(ClubDirectory.FromPlayers(memory, players, profile, game.ModuleBase), c => c.Id ?? -1);
             var clubFields = new ClubFieldAccess(memory, profile, game.ModuleBase);
-            var nations = new NationRepository(memory, profile, game.ModuleBase).LoadAll().ToDictionary(n => n.Id ?? -1, n => n);
+            var nations = ById(new NationRepository(memory, profile, game.ModuleBase).LoadAll(), n => n.Id ?? -1);
             var nationFields = new NationFieldAccess(memory, profile, game.ModuleBase);
-            var stadiums = new StadiumRepository(memory, profile, game.ModuleBase).LoadAll().ToDictionary(s => s.Id, s => s);
+            var stadiums = ById(new StadiumRepository(memory, profile, game.ModuleBase).LoadAll(), s => s.Id);
             var stadiumWriter = new StadiumWriter(memory, profile, game.ModuleBase);
 
             int verified = 0;

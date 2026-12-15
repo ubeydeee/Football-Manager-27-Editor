@@ -57,4 +57,23 @@ public class StaffContractTests
         Assert.True(_w.Memory.TryWrite(Person + 0xA8, BitConverter.GetBytes(0x6002_0000UL)));
         Assert.Throws<StaleObjectException>(() => Access().Set(_arteta, Access().Read(_arteta) ?? c, new(1, ContractType.FullTime, false, new DateOnly(2026, 1, 1), new DateOnly(2027, 1, 1))));
     }
+
+    [Fact]
+    public void Expire_ends_the_contract_yesterday()
+    {
+        // 30/11/2026 is day 334 of a non-leap year (Jan-Oct 304 days, plus 30): 0x014E, year 2026 = 0x07EA.
+        Access().Expire(_arteta, Access().Read(_arteta)!, new DateOnly(2026, 12, 1));
+        Assert.Equal(Convert.FromHexString("4E01EA07"), _w.Bytes(Contract, 0xD0)[0x48..0x4C]);
+        Assert.Equal(new DateOnly(2026, 7, 13), Access().Read(_arteta)!.Started);
+    }
+
+    [Fact]
+    public void Expire_moves_a_start_on_the_first_day_back_a_year()
+    {
+        // Arteta's contract starts 13/7/2026; expiring on 13/7/2026 means ending 12/7/2026, before that start. The start
+        // becomes 12/7/2025 (day 193 = 0x00C1, 2025 = 0x07E9) and the end 12/7/2026 (day 193, 0x07EA).
+        Access().Expire(_arteta, Access().Read(_arteta)!, new DateOnly(2026, 7, 13));
+        var c = Access().Read(_arteta)!;
+        Assert.Equal((new DateOnly(2025, 7, 12), new DateOnly(2026, 7, 12)), (c.Started!.Value, c.Expires!.Value));
+    }
 }

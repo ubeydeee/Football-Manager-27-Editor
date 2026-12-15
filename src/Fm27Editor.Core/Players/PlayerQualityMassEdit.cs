@@ -11,7 +11,7 @@ public static class PlayerQualityMassEdit
         if (!Enum.IsDefined(field) || !Enum.IsDefined(mode)) throw new ArgumentException("Invalid mass edit field or mode");
         var (min, max) = field switch
         {
-            PlayerQuality.CurrentAbility or PlayerQuality.PotentialAbility => (1, 200),
+            PlayerQuality.CurrentAbility or PlayerQuality.PotentialAbility => (1, PlayerWriter.MaxAbility),
             PlayerQuality.HomeReputation or PlayerQuality.CurrentReputation or PlayerQuality.WorldReputation => (0, 10000),
             PlayerQuality.Height => (100, 250),
             _ => throw new ArgumentException("Invalid mass edit field")

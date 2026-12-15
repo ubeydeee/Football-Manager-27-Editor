@@ -45,4 +45,27 @@ public static class StaffRoleScore
     }
 
     public static double Score(int job, StaffRecord staff) => Score(job, staff.Attribute);
+
+    /// <summary>The role-rating column (the staff profile's role ratings) that matches a job.</summary>
+    public static StaffRole? RoleOf(int job) => job switch
+    {
+        2 => StaffRole.Coach, 20 => StaffRole.AssistantManager, 22 => StaffRole.SetPieceCoach, 26 => StaffRole.FitnessCoach,
+        34 => StaffRole.GoalkeepingCoach, 12 or 50 => StaffRole.Physio, 14 or 44 => StaffRole.Scout,
+        40 or 48 => StaffRole.SportsScientist, 58 or 60 => StaffRole.DataAnalyst, 64 => StaffRole.HeadOfYouthDevelopment,
+        _ => null,
+    };
+
+    /// <summary>
+    /// True when the job's role is the person's strongest backroom role (ties count): a scout is not made a coach. Manager and
+    /// Chairperson ratings are left out of the comparison, so a coach who would also make a manager still counts as a coach.
+    /// Unknown role ratings never match.
+    /// </summary>
+    public static bool SuitsJob(int job, byte[]? roles)
+    {
+        if (RoleOf(job) is not { } role || roles is null || roles.Length <= (int)role) return false;
+        int best = 0;
+        for (int i = 0; i < roles.Length; i++)
+            if ((StaffRole)i is not (StaffRole.Manager or StaffRole.Chairperson)) best = Math.Max(best, roles[i]);
+        return roles[(int)role] >= best;
+    }
 }

@@ -327,7 +327,7 @@ public sealed partial class MainWindow
                 try
                 {
                     int changed = 0;
-                    foreach (var p in group.Players) if (accel.Set(p, multiplier)) changed++;
+                    foreach (var p in group.Players) { if (accel.Set(p, multiplier)) changed++; RememberSpeed(p, multiplier); }
                     status.Text = Loc.F("Development speed set to {0} for {1}.", SpeedText(multiplier), group.Label);
                 }
                 catch (Exception ex) { status.Text = Loc.F("Development Speed: {0}", UserMessage.For(ex)); }
@@ -341,7 +341,7 @@ public sealed partial class MainWindow
                 done = true;
                 try
                 {
-                    foreach (var p in group.Players) accel.Set(p, 0);
+                    foreach (var p in group.Players) { accel.Set(p, 0); RememberSpeed(p, 0); }
                     if (accel.Read()?.Players.Count is 0) accel.Uninstall();
                     status.Text = Loc.F("Development speed removed for {0}.", group.Label);
                 }

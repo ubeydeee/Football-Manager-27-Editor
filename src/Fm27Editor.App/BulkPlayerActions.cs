@@ -296,6 +296,7 @@ public sealed partial class MainWindow
         var report = RunBulk(backend.Edits, targets, title, p =>
         {
             accel.Set(p, multiplier);
+            RememberSpeed(p, multiplier);
             return true;
         }, RegisterPlayerLabels);
         FinishBulkUi(title, targets, report, reloadGameData: false, onAfter);

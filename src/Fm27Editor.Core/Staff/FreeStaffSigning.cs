@@ -8,7 +8,7 @@ namespace Fm27Editor.Core.Staff;
 
 public sealed record FreeStaffSigningPlan(StaffRecord Staff, ClubEntry To, ulong Team, byte Job, int Wage, DateOnly Today, DateOnly Expiry,
     ulong Root, int OfferId, int Serial, FutureTransferVectorSnapshot Department, FutureTransferVectorSnapshot? PersonIds,
-    FutureTransferVectorSnapshot? PersonOffers, IReadOnlyList<PlannedWrite> Guards);
+    FutureTransferVectorSnapshot? PersonOffers, IReadOnlyList<PlannedWrite> Guards, FutureTransferVectorSnapshot? OfferList = null);
 
 /// <summary>
 /// Gives a free-agent staff member a club job the way FM27's own In-Game Editor does ("Move to my club" / "Move to other
@@ -95,7 +95,10 @@ public sealed class FreeStaffSigning(IProcessMemory memory, OffsetProfile profil
         guards.AddRange(offers.Guards);
         // The game puts the new offer in the first empty slot; its ID is the slot index (IDs 132-134 in the traces).
         int slot = offers.IndexOf(x => BitConverter.ToUInt64(x) == 0);
-        if (slot < 0) throw new InvalidOperationException("The game's offer list has no free slot");
+        // No empty slot (Game Pass 27.1.1, a new career's first season, 1/12/2026): the offer goes on the end, keeping the
+        // ID-is-the-index rule. Not traced in the game; the slot case is.
+        bool append = slot < 0;
+        if (append) slot = offers.Count;
 
         var slots = PersonSlots(staff.Address, S, C, po, fo, rel);
         ulong ids = Pointer(slots.Ids, "person offer IDs");
@@ -104,7 +107,8 @@ public sealed class FreeStaffSigning(IProcessMemory memory, OffsetProfile profil
         var personOffers = links == 0 ? null : FutureTransferVectorSnapshot.Capture(memory, links, 8, MaxPersonOffers);
         Guard(slots.Joined, 4, "joined date");
         if (S.JobPersonAnchor == 0) Guard(slots.Person + PersonCleared, 4, "person field +0x18");
-        return new(staff, to, first.Address, job, wage, today, expiry, root, slot, serial, department, personIds, personOffers, guards);
+        return new(staff, to, first.Address, job, wage, today, expiry, root, slot, serial, department, personIds, personOffers, guards,
+            append ? offers : null);
     }
 
     public void Apply(FreeStaffSigningPlan plan, Func<int, ulong> allocate)
@@ -139,8 +143,16 @@ public sealed class FreeStaffSigning(IProcessMemory memory, OffsetProfile profil
         Append(plan.Department, BitConverter.GetBytes(plan.Staff.StaffAddress));
         PersonVector(slots.Ids, plan.PersonIds, BitConverter.GetBytes(plan.OfferId));
         PersonVector(slots.Offers, plan.PersonOffers, BitConverter.GetBytes(link));
-        ulong slotAddress = memory.ReadUInt64(plan.Root + (ulong)po.ListOffset) + (ulong)plan.OfferId * 8;
-        publish.Add(new(slotAddress, new byte[8], BitConverter.GetBytes(offer), "offer slot"));
+        if (plan.OfferList is { } list)
+        {
+            if (list.Count != plan.OfferId) throw new StaleObjectException("The game's offer list changed since it was read");
+            Append(list, BitConverter.GetBytes(offer));
+        }
+        else
+        {
+            ulong slotAddress = memory.ReadUInt64(plan.Root + (ulong)po.ListOffset) + (ulong)plan.OfferId * 8;
+            publish.Add(new(slotAddress, new byte[8], BitConverter.GetBytes(offer), "offer slot"));
+        }
         publish.Add(new(plan.Root + (ulong)po.OfferSerial, BitConverter.GetBytes(plan.Serial), BitConverter.GetBytes(plan.Serial + 1), "offer serial"));
         publish.Add(new(slots.Joined, memory.Read(slots.Joined, 4), FlaggedDate(plan.Today), "joined date"));
         if (S.JobPersonAnchor == 0)
