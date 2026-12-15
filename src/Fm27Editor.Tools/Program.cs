@@ -16,6 +16,7 @@ using Fm27Editor.Core.Verification;
 
 // Football Manager 27 Editor command-line tools.
 //   players [name]                     list players (filtered by name)
+//   stats <name>                       season statistics of matching players, every scope (read-only)
 //   import-legends <FMCET.CT> <out.json> extract the historical player presets without executing Lua
 //   verify <golden.json>               compare decoded players with values copied from the game UI
 //   set <name> <field> <value>         write one attribute / CA / PA / position / personality value,
@@ -50,6 +51,7 @@ try
         "golden" => GoldenCli.Run(args[1..], Attach),
         "academy-check" or "academy" => AcademyCheckCli.Run(args[1..], Attach),
         "players" => Players(args.Length > 1 ? string.Join(' ', args[1..]) : null),
+        "stats" => Stats(string.Join(' ', args[1..])),
         "import-legends" => LegendImport.Run(args[1..]),
         "healthplayers" => HealthPlayers(),
         "healthstructure" => HealthStructure(),
@@ -1364,6 +1366,28 @@ int Players(string? filter)
         Console.WriteLine($"{p.DisplayName,-30} age {(today is { } t ? p.AgeOn(t) : null),-3} {p.Club?.DisplayName,-22} [{p.NationalityName,-12} | {p.DivisionName,-18}] £{p.Contract?.Wage,-7} to {p.Contract?.Expires} joined {p.Contract?.Joined}  " +
                           $"CA {p.CurrentAbility,3} PA {p.PotentialAbility,3}  {p.Height} cm  {p.DateOfBirth}  " +
                           $"Cro {p.Attribute(PlayerAttribute.Crossing)} Dri {p.Attribute(PlayerAttribute.Dribbling)} Pac {p.Attribute(PlayerAttribute.Pace)}  0x{p.Address:X}");
+    return 0;
+}
+
+int Stats(string filter)
+{
+    using var session = Attach(writable: false);
+    var statsReader = session.PlayerStats;
+    if (!statsReader.Available) { Console.WriteLine($"build {session.Profile.Build}: the profile has no playerStats section"); return 1; }
+    var players = session.Players.LoadAll().Where(p => Matches(p, filter)).Take(10).ToList();
+    Console.WriteLine($"build {session.Profile.Build}: {players.Count} player(s) match \"{filter}\"");
+    foreach (var p in players)
+    {
+        Console.WriteLine($"{p.DisplayName} ({p.Club?.DisplayName ?? "free"}) id {p.Id}");
+        foreach (var scope in Enum.GetValues<StatsScope>())
+        {
+            var season = statsReader.Read(p, scope);
+            if (season is null) { Console.WriteLine($"  {scope,-12} unreadable"); continue; }
+            Console.WriteLine($"  {scope,-12} apps {season.Starts}({season.Substitute}) min {season.Minutes} goals {season.Goals} assists {season.Assists} rating {season.AverageRating?.ToString("0.00") ?? "-"} " +
+                              $"potm {season.PlayerOfTheMatch} yel {season.Yellow} red {season.Red} cs {season.CleanSheets} conceded {season.Conceded}" +
+                              (season.Record is null ? "  record -" : $"  xG {season.ExpectedGoals:0.00} xA {season.ExpectedAssists:0.00} shots {season.Detail("shots")}/{season.Detail("shotsOnTarget")} passes {season.Detail("passesCompleted")}/{season.Detail("passesAttempted")} kp {season.Detail("keyPasses")} km {season.Detail("distance10") / 10.0:0.0}"));
+        }
+    }
     return 0;
 }
 
