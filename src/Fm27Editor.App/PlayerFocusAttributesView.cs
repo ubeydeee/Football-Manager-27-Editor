@@ -114,6 +114,7 @@ public sealed partial class MainWindow
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";
         public bool BriefingOnLoad { get; set; } = true;
+        public bool TurkishDefaultApplied { get; set; }
         public int RadarMaxAge { get; set; } = 19;
         public int RadarMinPa { get; set; } = 130;
     }

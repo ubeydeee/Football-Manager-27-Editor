@@ -111,8 +111,10 @@ public sealed partial class MainWindow
     {
         loanCheck = p =>
         {
-            try { return backend.Data is not null && backend.Session.ReadLoan(p) is not null; }
-            catch (Exception) { return false; }
+            // No save loaded, or the loan cannot be read: the team check alone decides, as before.
+            if (backend.Data is null) return true;
+            try { return backend.Session.ReadLoan(p) is not null; }
+            catch (Exception) { return true; }
         };
         pageHost = new Grid();
         var editorFrame = new Border
@@ -121,6 +123,7 @@ public sealed partial class MainWindow
             BorderBrush = GlassBorder, BorderThickness = new Thickness(1), Child = editor,
         };
         pages[EditorPage] = new AppPage(this, EditorPage, editorFrame);
+
         pageHost.Children.Add(editorFrame);
 
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Background = UiKit.WindowBg, ClipToBounds = true };
@@ -155,7 +158,8 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    if (pages.ContainsKey(key)) NavigateTo(key);
+                    if (key == EditorPage) open();
+                    else if (pages.ContainsKey(key)) NavigateTo(key);
                     else open();
                 }
                 catch (Exception ex) { FocusSay($"{label}: {UserMessage.For(ex)}"); }
@@ -169,7 +173,7 @@ public sealed partial class MainWindow
         Item(SalesPage, "Satış", Icons.Tag, ShowSalesCenter);
         Item(LoansPage, "Kiralık", Icons.Swap, ShowLoanCenter);
         Item(DeskPage, "Masa", Icons.Desk, () => ShowManagerDesk());
-        Item(EditorPage, "Editör", Icons.User, () => NavigateTo(EditorPage));
+        Item(EditorPage, "Kulübüm", Icons.Shield, OpenMyClubPage);
 
         var settings = new Button
         {
@@ -200,6 +204,22 @@ public sealed partial class MainWindow
             Width = 88, Margin = new Thickness(14), Padding = new Thickness(0, 18), CornerRadius = new CornerRadius(24),
             Background = Glass, BorderBrush = GlassBorder, BorderThickness = new Thickness(1), Child = dock,
         };
+    }
+
+    Control? editorModuleRow, editorEntityRow;
+
+    /// <summary>Kulübüm: the editor page showing only the user's club; the other editor screens are hidden.</summary>
+    async void OpenMyClubPage()
+    {
+        // The club screen alone: the module row (Players, Clubs, Staff…) and the open tabs are hidden.
+        if (editorModuleRow is not null) editorModuleRow.IsVisible = false;
+        if (editorEntityRow is not null) editorEntityRow.IsVisible = false;
+        NavigateTo(EditorPage);
+        if (backend.Data is null) { status.Text = Loc.S("Load game first"); return; }
+        if (MyClubAddress() is not { } club) { status.Text = "Menajerinin kulübü bulunamadı."; return; }
+        if (selectedClub?.Address == club && clubsActive) return;
+        try { await OpenPlayerClubAsync(club); }
+        catch (Exception ex) { status.Text = UserMessage.For(ex); }
     }
 
     void NavigateTo(string key)
