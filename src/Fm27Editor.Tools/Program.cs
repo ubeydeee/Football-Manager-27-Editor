@@ -17,6 +17,7 @@ using Fm27Editor.Core.Verification;
 // Football Manager 27 Editor command-line tools.
 //   players [name]                     list players (filtered by name)
 //   stats <name>                       season statistics of matching players, every scope (read-only)
+//   stats --raw <name>                 the pointer chain behind them; stats --survey counts players with records
 //   import-legends <FMCET.CT> <out.json> extract the historical player presets without executing Lua
 //   verify <golden.json>               compare decoded players with values copied from the game UI
 //   set <name> <field> <value>         write one attribute / CA / PA / position / personality value,
@@ -1374,8 +1375,49 @@ int Stats(string filter)
     using var session = Attach(writable: false);
     var statsReader = session.PlayerStats;
     if (!statsReader.Available) { Console.WriteLine($"build {session.Profile.Build}: the profile has no playerStats section"); return 1; }
+    var o = session.Profile.PlayerStats!;
+    var mem = session.Memory;
+    ulong Q(ulong a) { var b = new byte[8]; return a != 0 && mem.TryRead(a, b) ? BitConverter.ToUInt64(b) : 0; }
+    if (filter.StartsWith("--survey", StringComparison.Ordinal))
+    {
+        var all = session.Players.LoadAll();
+        int linked = 0, withEntry = 0, withMinutes = 0;
+        var examples = new List<string>();
+        foreach (var p in all)
+        {
+            ulong link = Q(session.Profile.PlayerField(p, o.Link));
+            if (link == 0) continue;
+            linked++;
+            ulong entry = Q(link + (ulong)o.ToObject + (ulong)o.Scopes[StatsScope.All]);
+            if (entry == 0) continue;
+            withEntry++;
+            var season = statsReader.Read(p, StatsScope.All);
+            if (season is { Minutes: > 0 }) { withMinutes++; if (examples.Count < 8) examples.Add($"{p.DisplayName} ({p.Club?.DisplayName}) min {season.Minutes} apps {season.Appearances} goals {season.Goals}"); }
+        }
+        Console.WriteLine($"build {session.Profile.Build}: {all.Count} players, {linked} with a stats link, {withEntry} with an All entry, {withMinutes} with minutes");
+        foreach (var e in examples) Console.WriteLine("  " + e);
+        return 0;
+    }
+    bool raw = filter.StartsWith("--raw ", StringComparison.Ordinal);
+    if (raw) filter = filter[6..];
     var players = session.Players.LoadAll().Where(p => Matches(p, filter)).Take(10).ToList();
     Console.WriteLine($"build {session.Profile.Build}: {players.Count} player(s) match \"{filter}\"");
+    if (raw)
+    {
+        foreach (var p in players)
+        {
+            ulong at = session.Profile.PlayerField(p, o.Link);
+            ulong link = Q(at);
+            Console.WriteLine($"{p.DisplayName} player 0x{p.Address:X} vt 0x{p.VtableRva:X} link@0x{at:X} = 0x{link:X}");
+            if (link == 0) continue;
+            var bytes = new byte[0x60];
+            Console.WriteLine("  target: " + (mem.TryRead(link, bytes) ? Convert.ToHexString(bytes) : "unreadable"));
+            for (int k = 0; k <= 0x38; k += 8) Console.WriteLine($"  +0x{o.ToObject + k:X2} -> 0x{Q(link + (ulong)(o.ToObject + k)):X}");
+            // Neighbouring pointers of the player, to spot a moved link.
+            for (int d = -0x30; d <= 0x30; d += 8) Console.WriteLine($"  player+0x{o.Link + d:X} = 0x{Q(p.Address + (ulong)(o.Link + d)):X}");
+        }
+        return 0;
+    }
     foreach (var p in players)
     {
         Console.WriteLine($"{p.DisplayName} ({p.Club?.DisplayName ?? "free"}) id {p.Id}");
