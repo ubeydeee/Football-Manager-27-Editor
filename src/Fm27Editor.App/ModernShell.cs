@@ -35,7 +35,7 @@ public sealed partial class MainWindow
     }
 
     const string EditorPage = "editor", HomePage = "home", DevPage = "dev", StaffPage = "staff", SalesPage = "sales",
-        LoansPage = "loans", DeskPage = "desk";
+        LoansPage = "loans", DeskPage = "desk", ScoutPage = "scout";
 
     readonly Dictionary<string, AppPage> pages = [];
     Grid? pageHost;
@@ -65,6 +65,7 @@ public sealed partial class MainWindow
         public const string Plus = "M12,5 L12,19 M5,12 L19,12";
         public const string Heart = "M12,20 C5,15 3,12 3,8.5 C3,6 5,4 7.5,4 C9.5,4 11,5.5 12,7 C13,5.5 14.5,4 16.5,4 C19,4 21,6 21,8.5 C21,12 19,15 12,20 Z";
         public const string Search = "M11,4 A7,7 0 1 1 11,18 A7,7 0 1 1 11,4 M21,21 L16,16";
+        public const string Scope = "M11,4 A7,7 0 1 1 11,18 A7,7 0 1 1 11,4 M21,21 L16,16 M11,8 L11,14 M8,11 L14,11";
         public const string Refresh = "M20,11 A8,8 0 1 0 17.7,16.7 M20,4 L20,11 L13,11";
     }
 
@@ -175,6 +176,7 @@ public sealed partial class MainWindow
         Item(SalesPage, "Satış", Icons.Tag, ShowSalesCenter);
         Item(LoansPage, "Kiralık", Icons.Swap, ShowLoanCenter);
         Item(DeskPage, "Masa", Icons.Desk, () => ShowManagerDesk());
+        Item(ScoutPage, "Gözlem", Icons.Scope, ShowScoutPage);
         Item(EditorPage, "Kulübüm", Icons.Shield, OpenMyClubPage);
 
         var settings = new Button

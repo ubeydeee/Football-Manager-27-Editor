@@ -37,6 +37,12 @@ public sealed partial class MainWindow
         public string Club { get; init; } = "";
         public IReadOnlyList<(string Key, int Value)> Minimums { get; init; } = [];
         public IReadOnlyList<(string Key, int Weight)> Weights { get; init; } = [];
+        /// <summary>Literal attribute bounds (1-20, inclusive), as the Gözlem attribute picker sets them: no worse-is-higher flip.</summary>
+        public IReadOnlyList<(string Key, int Min, int Max)> Ranges { get; init; } = [];
+        /// <summary>Only players whose club has them on the transfer list (Listed or By request).</summary>
+        public bool TransferListedOnly { get; init; }
+        /// <summary>Only players whose club offers them on loan.</summary>
+        public bool LoanListedOnly { get; init; }
         public ScoutGoal Goal { get; init; } = ScoutGoal.Balanced;
         public IReadOnlySet<int>? OnlyIds { get; init; }
         /// <summary>When set, the search ranks by likeness to this player instead of role fit.</summary>
@@ -297,6 +303,11 @@ public sealed partial class MainWindow
                 if (Stat(p, key) is not { } v) return false;
                 if (IsLowerBetter(key) ? v > min : v < min) return false;
             }
+            foreach (var (key, lo, hi) in c.Ranges)
+            {
+                if (Stat(p, key) is not { } v || v < lo || v > hi) return false;
+            }
+            if ((c.TransferListedOnly || c.LoanListedOnly) && (p.Club is null || p.Contract is null)) return false;
             return true;
         }
 
@@ -348,6 +359,8 @@ public sealed partial class MainWindow
             if (c.ReleaseClauseOnly && row.Contract?.ReleaseFee is null) return false;
             if (c.MaxReleaseClause > 0 && (row.Contract?.ReleaseFee is not { } fee || fee > c.MaxReleaseClause)) return false;
             if (c.BargainsOnly && !IsBargain(row)) return false;
+            if (c.TransferListedOnly && row.Contract?.Transfer is not (TransferListing.Listed or TransferListing.ByRequest)) return false;
+            if (c.LoanListedOnly && row.Contract?.Loan is not LoanListing.Listed) return false;
             return true;
         }
 
@@ -380,7 +393,7 @@ public sealed partial class MainWindow
                 return row;
             }).ToList();
 
-            bool needsContracts = c.ReleaseClauseOnly || c.MaxReleaseClause > 0 || c.BargainsOnly;
+            bool needsContracts = c.ReleaseClauseOnly || c.MaxReleaseClause > 0 || c.BargainsOnly || c.TransferListedOnly || c.LoanListedOnly;
             List<ScoutRow> rows;
             if (needsContracts)
             {
