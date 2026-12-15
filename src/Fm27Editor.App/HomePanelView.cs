@@ -58,13 +58,41 @@ public sealed partial class MainWindow
         return grid;
     }
 
+    static string Initials(string name) => string.Concat(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => w[0]));
+
+    /// <summary>The picture from the graphics folder over the initials; the initials hide once a picture is shown.</summary>
+    static Grid PictureOverInitials(Image picture, string name, double fontSize)
+    {
+        var text = new TextBlock { Text = Initials(name), FontWeight = FontWeight.Bold, FontSize = fontSize, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        text.IsVisible = !picture.IsVisible;
+        picture.PropertyChanged += (_, e) => { if (e.Property == Visual.IsVisibleProperty) text.IsVisible = !picture.IsVisible; };
+        var grid = new Grid();
+        grid.Children.Add(text);
+        grid.Children.Add(picture);
+        return grid;
+    }
+
+    /// <summary>A club's logo from the graphics folder, or its initials on a tile.</summary>
+    Control ClubLogo(int? id, string name, double size) => new Border
+    {
+        Width = size, Height = size, CornerRadius = new CornerRadius(size / 4), Background = UiKit.Brush("#1B1640"), VerticalAlignment = VerticalAlignment.Center,
+        Child = PictureOverInitials(graphics.Image("club", id, size - 4), name, size / 3.2),
+    };
+
+    /// <summary>Puts a picture in a new first column of a list row.</summary>
+    static Grid WithPicture(Grid row, Control picture)
+    {
+        row.ColumnDefinitions.Insert(0, new ColumnDefinition(GridLength.Auto));
+        foreach (var child in row.Children) Grid.SetColumn(child, Grid.GetColumn(child) + 1);
+        picture.Margin = new Thickness(0, 0, 10, 0);
+        picture.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(picture);
+        return row;
+    }
+
     Control Face(PlayerRecord p, double size, string ringFrom = "#7C3AED", string ringTo = "#60A5FA")
     {
-        string initials = string.Concat(p.DisplayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => w[0]));
-        var inner = new Grid();
-        inner.Children.Add(new TextBlock { Text = initials, FontWeight = FontWeight.Bold, FontSize = size / 3.6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-        var photo = graphics.Image("person", p.Id, size - 6);
-        inner.Children.Add(photo);
+        var inner = PictureOverInitials(graphics.Image("person", p.Id, size - 6), p.DisplayName, size / 3.6);
         return new Border
         {
             Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Padding = new Thickness(3), Background = GlassGradient(ringFrom, ringTo),
@@ -114,8 +142,22 @@ public sealed partial class MainWindow
         var headRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { refresh, openDev } };
         DockPanel.SetDock(headRight, Dock.Right);
         header.Children.Add(headRight);
+        var logoHost = new Border { Width = 58, Height = 58, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+        void SetLogo(IReadOnlyList<ClubEntry> clubs) => logoHost.Child = ClubLogo(clubs.FirstOrDefault(c => c.Address == club)?.Id, clubName, 58);
+        if (clubCache is { } cached) SetLogo(cached);
+        else
+        {
+            var players = data.Players.ToArray();
+            _ = Task.Run(() => session.LoadClubs(players)).ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully) Avalonia.Threading.Dispatcher.UIThread.Post(() => { clubCache ??= t.Result; SetLogo(t.Result); });
+            });
+        }
+        DockPanel.SetDock(logoHost, Dock.Left);
+        header.Children.Add(logoHost);
         header.Children.Add(new StackPanel
         {
+            VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
                 HomeText($"{DateSetting.Format(today)} · {clubName}", 13, Muted),

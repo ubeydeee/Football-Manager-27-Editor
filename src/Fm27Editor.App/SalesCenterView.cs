@@ -144,7 +144,7 @@ public sealed partial class MainWindow
             var right = DevText(value is { } v ? SaleMoney(v) : "-", 12.5, DevPurple, true);
             Grid.SetColumn(right, 1);
             grid.Children.Add(left); grid.Children.Add(right);
-            return grid;
+            return WithPicture(grid, Face(p, 36));
         }
 
         void FillList()
@@ -168,7 +168,7 @@ public sealed partial class MainWindow
                 var right = DevText(value is { } v ? SaleMoney(v) : "-", 12.5, DevPurple, true);
                 Grid.SetColumn(right, 1);
                 grid.Children.Add(left); grid.Children.Add(right);
-                return (Control)grid;
+                return (Control)WithPicture(grid, Face(p, 36));
             }).ToList();
         }
 
@@ -424,7 +424,7 @@ public sealed partial class MainWindow
                     var right = DevText($"bütçe {budget}", 12.5, afford ? DevGreen : UiKit.Brush("#EF4444"), true);
                     Grid.SetColumn(right, 1);
                     row.Children.Add(left); row.Children.Add(right);
-                    return (Control)row;
+                    return (Control)WithPicture(row, ClubLogo(b.Club.Id, b.Club.DisplayName, 36));
                 }).ToList();
                 if (clubs is null) summary.Text = "Kulüpler yükleniyor…";
                 else if (buyers.Count == 0) summary.Text = "Bu seviyede ve bu mevkiye ihtiyacı olan alıcı bulunamadı.";

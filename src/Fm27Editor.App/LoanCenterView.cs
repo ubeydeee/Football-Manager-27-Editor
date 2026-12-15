@@ -50,7 +50,7 @@ public sealed partial class MainWindow
                 var right = DevText($"{p.CurrentAbility} / {p.PotentialAbility}", 12.5, DevPurple, true);
                 Grid.SetColumn(right, 1);
                 grid.Children.Add(left); grid.Children.Add(right);
-                return (Control)grid;
+                return (Control)WithPicture(grid, Face(p, 36));
             }).ToList();
         }
 
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
                     right.Children.Add(DevText(c.Starter ? "İLK 11" : "rotasyon", 11.5, c.Starter ? DevGreen : DevAmber, true));
                     Grid.SetColumn(right, 1);
                     row.Children.Add(left); row.Children.Add(right);
-                    return (Control)row;
+                    return (Control)WithPicture(row, ClubLogo(c.Club.Id, c.Club.DisplayName, 36));
                 }).ToList();
                 summary.Text = clubs is null ? "Kulüpler yükleniyor…" : found.Count == 0 ? "Bu şartlara uyan kulüp yok; tesis sınırını düşür ya da ilk 11 şartını kaldır." : "Bir kulüp seç.";
             }

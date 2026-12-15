@@ -383,7 +383,7 @@ public sealed partial class MainWindow
             Grid.SetColumn(right, 1);
             grid.Children.Add(left);
             grid.Children.Add(right);
-            return grid;
+            return WithPicture(grid, Face(p, 38));
         }
 
         bool fillingPeople = false;
@@ -470,7 +470,12 @@ public sealed partial class MainWindow
         stats.Children.Add(Stat("POTANSİYEL", paValue));
         stats.Children.Add(Stat("ÖNERİLEN CA", rcaValue));
         stats.Children.Add(Stat("GELİŞİM HIZI", speedValue));
-        var header = new StackPanel { Spacing = 6, Children = { name, meta, stats, caBar, caBarText } };
+        var headerText = new StackPanel { Spacing = 6, Children = { name, meta, stats, caBar, caBarText } };
+        var photoHost = new Border { Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(photoHost, 1);
+        header.Children.Add(headerText);
+        header.Children.Add(photoHost);
 
         // Plan
         var statusPill = new ContentControl();
@@ -648,6 +653,7 @@ public sealed partial class MainWindow
             double multiplier = 0;
             try { multiplier = session.AcceleratedDevelopment.MultiplierOf(p); } catch (Exception) { }
             name.Text = p.DisplayName;
+            photoHost.Child = Face(p, 124);
             int? age = session.ReadGameDate() is { } today ? p.AgeOn(today) : p.Age;
             meta.Text = $"{age?.ToString() ?? "?"} yaş · {p.ClubName} · {p.PositionSummary}";
             caValue.Text = p.CurrentAbility.ToString();
