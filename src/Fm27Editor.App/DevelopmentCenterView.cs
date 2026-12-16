@@ -49,12 +49,12 @@ public sealed partial class MainWindow
 
     static Border DevCard(string title, Control body) => new()
     {
-        Background = UiKit.Surface, BorderBrush = UiKit.BorderSubtle, BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10), Margin = new Thickness(0, 0, 0, 10),
+        Background = UiKit.Brush("#0BFFFFFF"), BorderBrush = UiKit.Brush("#14FFFFFF"), BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(18), Padding = new Thickness(18, 14), Margin = new Thickness(0, 0, 0, 14),
         Child = new StackPanel
         {
-            Spacing = 8,
-            Children = { new TextBlock { Text = title.ToUpper(Loc.FormatCulture), FontSize = 11.5, FontWeight = FontWeight.Bold, Foreground = DevPurple, LetterSpacing = 0.5 }, body },
+            Spacing = 10,
+            Children = { new TextBlock { Text = title.ToUpper(Loc.FormatCulture), FontSize = 11.5, FontWeight = FontWeight.Bold, Foreground = UiKit.Brush("#C4B5FD"), LetterSpacing = 0.6 }, body },
         },
     };
 
@@ -360,6 +360,13 @@ public sealed partial class MainWindow
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         var search = new TextBox { Watermark = "Oyuncu veya kulüp ara…" };
+        // Narrowing the list: position, age, plan state and order. They apply to every list above.
+        var positionFilter = new ComboBox { ItemsSource = new[] { "Tüm mevkiler" }.Concat(DeskPositions.Select(PositionTr)).ToList(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 420 };
+        NumericUpDown AgeBox(int v) => new() { Minimum = 14, Maximum = 45, Value = v, Increment = 1, FormatString = "0", Width = 74, ShowButtonSpinner = false, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var minAgeFilter = AgeBox(14);
+        var maxAgeFilter = AgeBox(45);
+        var planFilter = new ComboBox { ItemsSource = new[] { "Planlı / plansız", "Sadece planı olanlar", "Sadece planı olmayanlar" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var sortFilter = new ComboBox { ItemsSource = new[] { "Sırala: ad", "Sırala: PA", "Sırala: CA", "Sırala: gelişim payı (PA − CA)", "Sırala: yaş (genç önce)" }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var people = new ListBox { Background = Brushes.Transparent };
         var peopleIds = new List<int>();
         var peopleCount = DevText("", 11.5, UiKit.TextMuted);
@@ -375,7 +382,8 @@ public sealed partial class MainWindow
             var left = new StackPanel { Spacing = 1 };
             left.Children.Add(DevText(p.DisplayName, 13.5, UiKit.TextPrimary, true));
             int? age = listDate is { } d ? p.AgeOn(d) : p.Age;
-            left.Children.Add(DevText($"{age?.ToString() ?? "?"} yaş · {p.ClubName}", 11.5, UiKit.TextMuted));
+            bool mine = MyClubAddress() is { } myClub && p.Club?.Address == myClub;
+            left.Children.Add(DevText($"{age?.ToString() ?? "?"} yaş · {p.PositionSummary}" + (mine ? "" : $" · {p.ClubName}"), 11.5, UiKit.TextMuted));
             var right = new StackPanel { Spacing = 3, HorizontalAlignment = HorizontalAlignment.Right };
             right.Children.Add(DevText($"{p.CurrentAbility} / {p.PotentialAbility}", 12.5, DevPurple, true));
             if (status.Length > 0) right.Children.Add(DevPill(plan is null ? status : $"{plan.Done}/{plan.Steps.Count}", DevStatusColor(status)));
@@ -383,7 +391,8 @@ public sealed partial class MainWindow
             Grid.SetColumn(right, 1);
             grid.Children.Add(left);
             grid.Children.Add(right);
-            return WithPicture(grid, Face(p, 38));
+            string ring = plan is null ? "#5A5480" : status switch { "ÇALIŞIYOR" => "#4ADE80", "OTOMATİK" => "#FBBF24", _ => "#A78BFA" };
+            return WithPicture(grid, RingFace(p, 42, ring, 3));
         }
 
         bool fillingPeople = false;
@@ -441,6 +450,26 @@ public sealed partial class MainWindow
                     .Select(p => filter.SelectedIndex is 1 or 2 && session.Players.Reload(p.Address) is { } fresh && fresh.Id == p.Id ? fresh : p)
                     .OrderBy(p => p.DisplayName, StringComparer.CurrentCulture).ToList();
                 if (filter.SelectedIndex == 2) listed = listed.OrderByDescending(p => p.PotentialAbility).ToList();
+                int ageLow = (int)(minAgeFilter.Value ?? 14), ageHigh = (int)(maxAgeFilter.Value ?? 45);
+                if (ageLow > ageHigh) (ageLow, ageHigh) = (ageHigh, ageLow);
+                int? AgeOf(PlayerRecord p) => listDate is { } d ? p.AgeOn(d) : p.Age;
+                if (ageLow > 14 || ageHigh < 45) listed = listed.Where(p => AgeOf(p) is { } a && a >= ageLow && a <= ageHigh).ToList();
+                if (positionFilter.SelectedIndex > 0)
+                {
+                    var wanted = DeskPositions[positionFilter.SelectedIndex - 1];
+                    listed = listed.Where(p => Familiarity(p, wanted) >= 15).ToList();
+                }
+                bool HasPlan(PlayerRecord p) => plans.TryGetValue(p.Id!.Value, out var pl) && (pl.Steps.Count > 0 || pl.Targets.Count > 0);
+                if (planFilter.SelectedIndex == 1) listed = listed.Where(HasPlan).ToList();
+                else if (planFilter.SelectedIndex == 2) listed = listed.Where(p => !HasPlan(p)).ToList();
+                listed = sortFilter.SelectedIndex switch
+                {
+                    1 => listed.OrderByDescending(p => p.PotentialAbility).ThenByDescending(p => p.CurrentAbility).ToList(),
+                    2 => listed.OrderByDescending(p => p.CurrentAbility).ToList(),
+                    3 => listed.OrderByDescending(p => p.PotentialAbility - p.CurrentAbility).ToList(),
+                    4 => listed.OrderBy(p => AgeOf(p) ?? 99).ThenByDescending(p => p.PotentialAbility).ToList(),
+                    _ => listed,
+                };
                 peopleIds.Clear();
                 peopleIds.AddRange(listed.Select(p => p.Id!.Value));
                 people.ItemsSource = listed.Select(p => PersonRow(p, plans.GetValueOrDefault(p.Id!.Value))).ToList();
@@ -451,26 +480,25 @@ public sealed partial class MainWindow
         }
 
         // ---------- Sağ: oyuncu kartı ----------
-        var name = DevText("Soldan bir oyuncu seç", 24, UiKit.TextPrimary, true);
+        var name = DevText("Soldan bir oyuncu seç", 28, UiKit.TextPrimary, true);
         var meta = DevText("", 13, UiKit.TextMuted);
-        var caValue = DevText("-", 18, UiKit.TextPrimary, true);
-        var paValue = DevText("-", 18, UiKit.TextPrimary, true);
-        var rcaValue = DevText("-", 18, UiKit.TextPrimary, true);
-        var speedValue = DevText("-", 18, UiKit.TextPrimary, true);
-        var caBar = new ProgressBar { Minimum = 0, Maximum = 200, Height = 8, Foreground = UiKit.Accent };
+        var caValue = DevText("-", 22, UiKit.TextPrimary, true);
+        var paValue = DevText("-", 22, UiKit.Brush("#A5B4FC"), true);
+        var rcaValue = DevText("-", 22, UiKit.TextPrimary, true);
+        var speedValue = DevText("-", 22, UiKit.TextPrimary, true);
+        var caBar = new ProgressBar { Minimum = 0, Maximum = 200, Height = 6, MinHeight = 6, CornerRadius = new CornerRadius(3), Foreground = GlassGradient("#7C3AED", "#60A5FA"), Background = UiKit.Brush("#14FFFFFF") };
         var caBarText = DevText("", 12, UiKit.TextMuted);
         Border Stat(string label, TextBlock value) => new()
         {
-            Background = UiKit.SurfaceInput, BorderBrush = UiKit.BorderControl, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 6), MinWidth = 110,
-            Child = new StackPanel { Children = { DevText(label, 11, UiKit.TextMuted), value } },
+            Background = UiKit.Brush("#14FFFFFF"), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 8), MinWidth = 118,
+            Child = new StackPanel { Children = { DevText(label, 10.5, UiKit.Brush("#B8B0E0")), value } },
         };
         var stats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         stats.Children.Add(Stat("MEVCUT CA", caValue));
         stats.Children.Add(Stat("POTANSİYEL", paValue));
         stats.Children.Add(Stat("ÖNERİLEN CA", rcaValue));
         stats.Children.Add(Stat("GELİŞİM HIZI", speedValue));
-        var headerText = new StackPanel { Spacing = 6, Children = { name, meta, stats, caBar, caBarText } };
+        var headerText = new StackPanel { Spacing = 8, Children = { name, meta, stats, caBar, caBarText } };
         var photoHost = new Border { Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         Grid.SetColumn(photoHost, 1);
@@ -653,7 +681,7 @@ public sealed partial class MainWindow
             double multiplier = 0;
             try { multiplier = session.AcceleratedDevelopment.MultiplierOf(p); } catch (Exception) { }
             name.Text = p.DisplayName;
-            photoHost.Child = Face(p, 124);
+            photoHost.Child = RingFace(p, 132, "#A78BFA", 5);
             int? age = session.ReadGameDate() is { } today ? p.AgeOn(today) : p.Age;
             meta.Text = $"{age?.ToString() ?? "?"} yaş · {p.ClubName} · {p.PositionSummary}";
             caValue.Text = p.CurrentAbility.ToString();
@@ -1150,7 +1178,16 @@ public sealed partial class MainWindow
         attributesBody.Children.Add(attributeGrid);
         attributesBody.Children.Add(efficient);
 
-        detail.Children.Add(DevCard("Oyuncu", header));
+        detail.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(24), Padding = new Thickness(24, 20), Margin = new Thickness(0, 0, 0, 14), BorderBrush = UiKit.Brush("#47A78BFA"), BorderThickness = new Thickness(1),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(Color.Parse("#4D7C3AED"), 0), new GradientStop(Color.Parse("#1A2563EB"), 0.6), new GradientStop(Color.Parse("#08FFFFFF"), 1) },
+            },
+            Child = header,
+        });
         var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,10,*") };
         var planCard = DevCard("Kariyer planı", planBody);
         var addCard = DevCard("Plana adım ekle", addBody);
@@ -1314,7 +1351,22 @@ public sealed partial class MainWindow
         leftTop.Children.Add(DevText("GELİŞİM MERKEZİ", 15, DevPurple, true));
         leftTop.Children.Add(filter);
         leftTop.Children.Add(search);
+        var ageRow = new DockPanel();
+        var ageBoxes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { minAgeFilter, DevText("–", 12, UiKit.TextMuted), maxAgeFilter } };
+        DockPanel.SetDock(ageBoxes, Dock.Right);
+        ageRow.Children.Add(ageBoxes);
+        ageRow.Children.Add(new Border { VerticalAlignment = VerticalAlignment.Center, Child = DevText("Yaş", 12, UiKit.TextMuted) });
+        leftTop.Children.Add(positionFilter);
+        leftTop.Children.Add(ageRow);
+        leftTop.Children.Add(planFilter);
+        leftTop.Children.Add(sortFilter);
         leftTop.Children.Add(peopleCount);
+        void Refill() { if (!fillingPeople) FillPeople(); }
+        positionFilter.SelectionChanged += (_, _) => Refill();
+        planFilter.SelectionChanged += (_, _) => Refill();
+        sortFilter.SelectionChanged += (_, _) => Refill();
+        minAgeFilter.ValueChanged += (_, _) => Refill();
+        maxAgeFilter.ValueChanged += (_, _) => Refill();
         var leftBottom = new StackPanel { Spacing = 6, Margin = new Thickness(0, 8, 0, 0) };
         Button WideButton(Button b) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
         leftBottom.Children.Add(WideButton(FocusButton("Toplu plan (meta dahil)", () => ShowBulkPicker())));
@@ -1330,13 +1382,13 @@ public sealed partial class MainWindow
 
         var leftBorder = new Border
         {
-            Background = UiKit.SurfaceAlt, BorderBrush = UiKit.BorderSubtle, BorderThickness = new Thickness(0, 0, 1, 0), Child = leftPanel,
+            Background = UiKit.Brush("#08FFFFFF"), BorderBrush = UiKit.Brush("#14FFFFFF"), BorderThickness = new Thickness(0, 0, 1, 0), Child = leftPanel,
         };
         var rightHost = new Panel();
         rightHost.Children.Add(empty);
         rightHost.Children.Add(new ScrollViewer { Content = detail });
 
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("330,*") };
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("350,*") };
         Grid.SetColumn(rightHost, 1);
         root.Children.Add(leftBorder);
         root.Children.Add(rightHost);
