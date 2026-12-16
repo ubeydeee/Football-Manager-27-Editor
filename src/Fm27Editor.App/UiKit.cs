@@ -182,7 +182,7 @@ static class UiKit
                 LetterSpacing = 0.3,
                 TextWrapping = TextWrapping.Wrap,
             };
-            Loc.Bind(titleBlock, () => titleBlock.Text = Loc.S(title).ToUpperInvariant());
+            Loc.Bind(titleBlock, () => titleBlock.Text = Loc.S(title).ToUpper(Loc.FormatCulture));
             headerDock.Children.Add(titleBlock);
         }
 

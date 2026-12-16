@@ -419,6 +419,48 @@
     "classification": "0x28",
     "ageLimit": "0x2C"
   },
+  "playerStats": {
+    "link": "0x108",
+    "toObject": "0x20",
+    "detail": "0x0",
+    "scopes": {
+      "league": "0x8",
+      "cups": "0x10",
+      "continental": "0x18",
+      "competitive": "0x28",
+      "all": "0x30"
+    },
+    "entry": {
+      "ratingSum": "0x8",
+      "minutes": "0xA",
+      "starts": "0xC",
+      "substitute": "0xD",
+      "rated": "0xE",
+      "goals": "0xF",
+      "assists": "0x10",
+      "conceded": "0x11",
+      "penaltiesTaken": "0x12",
+      "penaltiesScored": "0x13",
+      "playerOfTheMatch": "0x14",
+      "red": "0x15",
+      "yellow": "0x16",
+      "cleanSheets": "0x17"
+    },
+    "record": {
+      "passesAttempted": "0x8",
+      "passesCompleted": "0xA",
+      "tacklesWon": "0xE",
+      "dribbles": "0x14",
+      "shots": "0x1A",
+      "shotsOnTarget": "0x1C",
+      "distance10": "0x2E",
+      "keyPasses": "0x36",
+      "interceptions": "0x3C",
+      "xg100": "0x48",
+      "xa100": "0x4A",
+      "progressivePasses": "0x64"
+    }
+  },
   "pendingContract": {
     "playerPointer": "0x328",
     "clauses": "0x60"

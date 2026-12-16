@@ -228,9 +228,11 @@ public sealed partial class MainWindow : Window
             Child = moduleBar,
         };
         DockPanel.SetDock(moduleRow, Dock.Top); root.Children.Add(moduleRow);
+        editorModuleRow = moduleRow;
 
         var entityRow = BuildEntityRow();
         DockPanel.SetDock(entityRow, Dock.Top); root.Children.Add(entityRow);
+        editorEntityRow = entityRow;
 
         var filterArea = BuildFilterPanel();
         var allPlayersDock = new DockPanel { Background = UiKit.WindowBg };
@@ -247,8 +249,20 @@ public sealed partial class MainWindow : Window
         var shell = new Grid();
         shell.Children.Add(root);
         shell.Children.Add(BuildSearchOverlay());
-        Content = shell;
+        Content = BuildModernShell(shell);
         AddModuleTab("Players", playersHost, null);
+        // Ana Panel is the first page the owner sees; it opens once the window is on screen.
+        Opened += (_, _) =>
+        {
+            // The owner's editor is Turkish: switch once, after that the Settings choice stands.
+            if (!Store().Settings.TurkishDefaultApplied)
+            {
+                Store().Settings.TurkishDefaultApplied = true;
+                SaveFocus();
+                if (LanguageSetting.Current == AppLanguage.English) LanguageSetting.Set(AppLanguage.Turkish);
+            }
+            if (!pages.ContainsKey(HomePage)) ShowHomePanel();
+        };
 
         modules.ItemsSource = Modules.Registered;
         modules.DisplayMemberBinding = new Binding("Title");

@@ -1,14 +1,14 @@
 namespace Fm27Editor.Core.Settings;
 
 /// <summary>The display languages supported by the editor UI.</summary>
-public enum AppLanguage { English, Vietnamese }
+public enum AppLanguage { English, Vietnamese, Turkish }
 
 /// <summary>
 /// The global UI language chosen by the user in Settings (English by default) and persisted between runs.
 /// </summary>
 public static class LanguageSetting
 {
-    static readonly string[] Codes = ["en", "vi"];
+    static readonly string[] Codes = ["en", "vi", "tr"];
     static string SettingPath => SettingPathOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fm27Editor", "language.txt");
 
     /// <summary>Tests point this at a temporary file so they never touch the user's saved choice.</summary>
@@ -23,7 +23,7 @@ public static class LanguageSetting
 
     public static string CodeOf(AppLanguage language) => Codes[(int)language];
 
-    public static string DisplayName(AppLanguage language) => language == AppLanguage.Vietnamese ? "Tiếng Việt" : "English";
+    public static string DisplayName(AppLanguage language) => language switch { AppLanguage.Vietnamese => "Tiếng Việt", AppLanguage.Turkish => "Türkçe", _ => "English" };
 
     public static void Load()
     {

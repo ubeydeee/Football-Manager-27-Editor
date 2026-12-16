@@ -82,18 +82,29 @@ public sealed class AppThemeTests : IDisposable
         Assert.Equal(Color.Parse("#AA000000"), Light("#AA000000"));
     }
 
+    // The owner's modern look (design draft F, 15-12-2026): the dark page and surfaces turn violet-navy, status colours stay.
     [Fact]
-    public void DarkNeutralColoursAreNeverChanged()
+    public void DarkSurfacesTurnVioletAndStatusColoursStay()
     {
-        Assert.Equal(Color.Parse("#131620"), AppTheme.Resolve(Color.Parse("#131620"), ThemeMode.Dark));
+        Assert.Equal(Color.Parse("#13112B"), AppTheme.Resolve(Color.Parse("#131620"), ThemeMode.Dark));
+        Assert.Equal(Color.Parse("#07061A"), AppTheme.Resolve(Color.Parse("#0C0E14"), ThemeMode.Dark));
         Assert.Equal(Color.Parse("#22C55E"), AppTheme.Resolve(Color.Parse("#22C55E"), ThemeMode.Dark));
-        Assert.Equal(Color.Parse("#F8FAFC"), AppTheme.Resolve(Color.Parse("#F8FAFC"), ThemeMode.Dark));
     }
 
-    // The dark look uses the same blue accent as the light one (#2563EB, the light palette's value for the accent token).
     [Fact]
-    public void DarkAccentIsBlue() =>
-        Assert.Equal(Color.Parse("#2563EB"), AppTheme.Resolve(Color.Parse("#7C3AED"), ThemeMode.Dark));
+    public void DarkAccentStaysPurple() =>
+        Assert.Equal(Color.Parse("#7C3AED"), AppTheme.Resolve(Color.Parse("#7C3AED"), ThemeMode.Dark));
+
+    [Theory]
+    [InlineData("#F8FAFC", "#0C0E14", 12)]
+    [InlineData("#CBD5E1", "#131620", 7)]
+    [InlineData("#94A3B8", "#131620", 4.5)]
+    [InlineData("#94A3B8", "#161A26", 4.5)]
+    public void TextIsReadableOnItsBackgroundInTheDarkTheme(string text, string background, double minimum)
+    {
+        static Color Dark(string hex) => AppTheme.Resolve(Color.Parse(hex), ThemeMode.Dark);
+        Assert.True(Contrast(Dark(text), Dark(background)) >= minimum, $"{text} on {background}: {Contrast(Dark(text), Dark(background)):F2}");
+    }
 
     [Fact]
     public void ABrushAlreadyOnScreenChangesColourWhenTheThemeChanges()
@@ -102,14 +113,14 @@ public sealed class AppThemeTests : IDisposable
         {
             var brush = (SolidColorBrush)AppTheme.Brush("#131620");
             Assert.Same(brush, AppTheme.Brush("#131620"));
-            Assert.Equal(Color.Parse("#131620"), brush.Color);
+            Assert.Equal(Color.Parse("#13112B"), brush.Color);
 
             AppTheme.Set(ThemeMode.Light);
             Assert.Equal(Colors.White, brush.Color);
             Assert.Equal(Color.Parse("#2563EB"), ((SolidColorBrush)AppTheme.Brush("#7C3AED")).Color);
 
             AppTheme.Set(ThemeMode.Dark);
-            Assert.Equal(Color.Parse("#131620"), brush.Color);
+            Assert.Equal(Color.Parse("#13112B"), brush.Color);
         });
     }
 

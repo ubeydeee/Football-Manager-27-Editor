@@ -661,6 +661,7 @@ public sealed class GameSession : IDisposable
     public Clubs.TransferDealReader TransferDeals => new(_memory, Profile, ModuleBase);
     public Clubs.TransferDealWriter TransferDealWriter => new(_memory, Profile, ModuleBase);
     public Players.CurrentLoanReader CurrentLoans => new(_memory, Profile, ModuleBase);
+    public Players.PlayerStatsReader PlayerStats => new(_memory, Profile);
     public Players.CurrentLoanInspection ReadCurrentLoan(Players.PlayerRecord player) => CurrentLoans.Read(player);
 
     /// <summary>A nation's 20 transfer-value tiers (men or women), guarded write.</summary>

@@ -73,6 +73,7 @@ public sealed class OffsetProfile
     public required PlayerFieldOffsets Fields { get; init; }
     public ContractOffsets? Contract { get; init; }
     public PendingContractOffsets? PendingContract { get; init; }
+    public Players.PlayerStatsOffsets? PlayerStats { get; init; }
     public ClubOffsets? Club { get; init; }
     public TeamOffsets? Team { get; init; }
     public NationOffsets? Nation { get; init; }
@@ -314,6 +315,13 @@ public sealed class OffsetProfile
                 ViceCaptain = OptHex(tm, "viceCaptain"),
                 PlayerParentTeam = OptHex(tm, "playerParentTeam"),
                 WritePlayerParentTeam = !tm.TryGetProperty("writePlayerParentTeam", out var wpt) || wpt.GetBoolean(),
+            } : null,
+            PlayerStats = root.TryGetProperty("playerStats", out var ps) ? new Players.PlayerStatsOffsets
+            {
+                Link = Hex(ps, "link"), ToObject = Hex(ps, "toObject"), Detail = Hex(ps, "detail"),
+                Scopes = ps.GetProperty("scopes").EnumerateObject().ToDictionary(x => Enum.Parse<Players.StatsScope>(x.Name, ignoreCase: true), x => Hex(ps.GetProperty("scopes"), x.Name)),
+                Entry = ps.GetProperty("entry").EnumerateObject().Select(x => (x.Name, Hex(ps.GetProperty("entry"), x.Name))).ToList(),
+                Record = ps.GetProperty("record").EnumerateObject().Select(x => (x.Name, Hex(ps.GetProperty("record"), x.Name))).ToList(),
             } : null,
             PendingContract = root.TryGetProperty("pendingContract", out var pc) ? new PendingContractOffsets
             {
@@ -707,6 +715,21 @@ public sealed class OffsetProfile
                 w.WriteEndObject();
             }
             w.WriteEndObject();
+            if (PlayerStats is { } statsOffsets)
+            {
+                w.WriteStartObject("playerStats");
+                H("link", statsOffsets.Link); H("toObject", statsOffsets.ToObject); H("detail", statsOffsets.Detail);
+                w.WriteStartObject("scopes");
+                foreach (var (statsScope, statsSlot) in statsOffsets.Scopes) H(char.ToLowerInvariant(statsScope.ToString()[0]) + statsScope.ToString()[1..], statsSlot);
+                w.WriteEndObject();
+                w.WriteStartObject("entry");
+                foreach (var (entryName, entryOffset) in statsOffsets.Entry) H(entryName, entryOffset);
+                w.WriteEndObject();
+                w.WriteStartObject("record");
+                foreach (var (recordName, recordOffset) in statsOffsets.Record) H(recordName, recordOffset);
+                w.WriteEndObject();
+                w.WriteEndObject();
+            }
             if (PendingContract is { } pc)
             {
                 w.WriteStartObject("pendingContract");

@@ -15,14 +15,20 @@ namespace Fm27Editor.App;
 /// </summary>
 public sealed partial class MainWindow
 {
-    Window? managerDesk;
+    AppPage? managerDesk;
     TabControl? deskTabs;
 
     static readonly PlayerPosition[] DeskPositions = [GK, DL, DC, DR, WBL, WBR, DM, ML, MC, MR, AML, AMC, AMR, ST];
 
     /// <summary>Contracted to one team but playing for another.</summary>
+    /// <summary>Set by the editor window: whether the game holds an active loan for the player. Without it the team check alone decides.</summary>
+    static Func<PlayerRecord, bool>? loanCheck;
+
+    /// <summary>Contracted to one team, playing for another, and the game holds a loan contract for it (a youth or reserve
+    /// team of the same club is not a loan).</summary>
     static bool OnLoan(PlayerRecord p) =>
-        p.PlayingTeamAddress is { } playing and not 0 && p.ContractTeamAddress is { } contract and not 0 && playing != contract;
+        p.PlayingTeamAddress is { } playing and not 0 && p.ContractTeamAddress is { } contract and not 0 && playing != contract
+        && (loanCheck?.Invoke(p) ?? true);
 
     sealed record DepthSlot(PlayerPosition Slot, int Count, List<SquadPlayer> Options, List<string> Warnings);
 
@@ -477,11 +483,7 @@ public sealed partial class MainWindow
 
         Refresh();
         tabs.SelectedIndex = tab;
-        var window = new Window
-        {
-            Title = "Menajer Masası", Width = 1240, Height = 880, MinWidth = 960, MinHeight = 600,
-            Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
+        var window = OpenPage(DeskPage, GlassCard(root, 6));
         managerDesk = window;
         deskTabs = tabs;
         window.Closed += (_, _) =>
@@ -492,6 +494,5 @@ public sealed partial class MainWindow
                 if (!store.SeenYouth.Contains(x.Player.Id!.Value)) store.SeenYouth.Add(x.Player.Id!.Value);
             SaveFocus();
         };
-        window.Show(this);
     }
 }

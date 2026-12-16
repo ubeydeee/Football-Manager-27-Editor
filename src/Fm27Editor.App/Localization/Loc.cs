@@ -43,7 +43,7 @@ public static partial class Loc
 
     public static bool IsVi => LanguageSetting.IsVietnamese;
 
-    public static CultureInfo FormatCulture => IsVi ? CultureInfo.GetCultureInfo("vi-VN") : CultureInfo.InvariantCulture;
+    public static CultureInfo FormatCulture => IsVi ? CultureInfo.GetCultureInfo("vi-VN") : LanguageSetting.Current == AppLanguage.Turkish ? CultureInfo.GetCultureInfo("tr-TR") : CultureInfo.InvariantCulture;
 
     public static string T(string english, string vietnamese) => IsVi ? vietnamese : english;
 
@@ -51,14 +51,18 @@ public static partial class Loc
 
     static string Translate(string english)
     {
-        if (!IsVi || string.IsNullOrEmpty(english)) return english;
+        if (string.IsNullOrEmpty(english)) return english;
+        if (LanguageSetting.Current == AppLanguage.Turkish)
+            return TurkishTable.TryGetValue(english, out var tr) ? tr : TurkishTableCi.TryGetValue(english, out var trCi) ? trCi : english;
+        if (!IsVi) return english;
         if (AllVi.TryGetValue(english, out var exact)) return exact;
         if (ViMapCi.TryGetValue(english, out var ci)) return ci;
         return english;
     }
 
     // A financial balance and a player's balance are different FM concepts.
-    public static string Attribute(string english) => english == "Balance" ? T(english, "Thăng bằng") : S(english);
+    public static string Attribute(string english) => english != "Balance" ? S(english)
+        : LanguageSetting.Current == AppLanguage.Turkish ? "Denge" : T(english, "Thăng bằng");
 
     public static string KitColour(string english) => english switch
     {

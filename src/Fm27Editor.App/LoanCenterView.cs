@@ -50,7 +50,7 @@ public sealed partial class MainWindow
                 var right = DevText($"{p.CurrentAbility} / {p.PotentialAbility}", 12.5, DevPurple, true);
                 Grid.SetColumn(right, 1);
                 grid.Children.Add(left); grid.Children.Add(right);
-                return (Control)grid;
+                return (Control)WithPicture(grid, Face(p, 36));
             }).ToList();
         }
 
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
                     right.Children.Add(DevText(c.Starter ? "İLK 11" : "rotasyon", 11.5, c.Starter ? DevGreen : DevAmber, true));
                     Grid.SetColumn(right, 1);
                     row.Children.Add(left); row.Children.Add(right);
-                    return (Control)row;
+                    return (Control)WithPicture(row, ClubLogo(c.Club.Id, c.Club.DisplayName, 36));
                 }).ToList();
                 summary.Text = clubs is null ? "Kulüpler yükleniyor…" : found.Count == 0 ? "Bu şartlara uyan kulüp yok; tesis sınırını düşür ya da ilk 11 şartını kaldır." : "Bir kulüp seç.";
             }
@@ -193,11 +193,7 @@ public sealed partial class MainWindow
         root.Children.Add(leftBorder);
         root.Children.Add(right);
         FillList();
-        new Window
-        {
-            Title = "Kiralama Merkezi", Width = 1100, Height = 840, MinWidth = 900, MinHeight = 600,
-            Background = UiKit.WindowBg, Content = root, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        }.Show(this);
+        OpenPage(LoansPage, GlassCard(root, 6));
 
         var players = allPlayers.ToArray();
         _ = Task.Run(() => session.LoadClubs(players)).ContinueWith(task => Avalonia.Threading.Dispatcher.UIThread.Post(() =>

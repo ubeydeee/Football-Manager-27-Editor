@@ -114,6 +114,7 @@ public sealed partial class MainWindow
         public int TraitMax { get; set; } = 4;
         public string DeskFormation { get; set; } = "4-3-3";
         public bool BriefingOnLoad { get; set; } = true;
+        public bool TurkishDefaultApplied { get; set; }
         public int RadarMaxAge { get; set; } = 19;
         public int RadarMinPa { get; set; } = 130;
     }
@@ -339,6 +340,12 @@ public sealed partial class MainWindow
         window.Closed += (_, _) => focusRefreshers.Remove(refresh);
     }
 
+    void RegisterFocusRefresh(AppPage page, Action refresh)
+    {
+        focusRefreshers.Add(refresh);
+        page.Closed += (_, _) => focusRefreshers.Remove(refresh);
+    }
+
     // ---------- Maliyet ----------
 
     /// <summary>Index in the raw attribute array, or -1 when the attribute does not count towards recommended CA.</summary>
@@ -458,8 +465,8 @@ public sealed partial class MainWindow
                 focusData = data;
                 focusRunning.Clear();
                 _ = FocusResumeAsync(data);
-                DevCenterAfterLoad();
-                DeskAfterLoad();
+                ClosePagesForNewData();
+                ShowHomePanel();
                 return;
             }
             bool changed = false;

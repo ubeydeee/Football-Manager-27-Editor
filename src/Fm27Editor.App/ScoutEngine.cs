@@ -37,6 +37,18 @@ public sealed partial class MainWindow
         public string Club { get; init; } = "";
         public IReadOnlyList<(string Key, int Value)> Minimums { get; init; } = [];
         public IReadOnlyList<(string Key, int Weight)> Weights { get; init; } = [];
+        /// <summary>Literal attribute bounds (1-20, inclusive), as the Gözlem attribute picker sets them: no worse-is-higher flip.</summary>
+        public IReadOnlyList<(string Key, int Min, int Max)> Ranges { get; init; } = [];
+        /// <summary>Only players whose club has them on the transfer list (Listed or By request).</summary>
+        public bool TransferListedOnly { get; init; }
+        /// <summary>Only players whose club offers them on loan.</summary>
+        public bool LoanListedOnly { get; init; }
+        /// <summary>An extra test on top of the filters (the Gözlem page's minimum minutes); evaluated on one thread.</summary>
+        public Func<PlayerRecord, bool>? Extra { get; init; }
+        /// <summary>When set, rows are ranked by this value (null last) instead of the recommendation score; evaluated on one thread.</summary>
+        public Func<ScoutRow, double?>? RankBy { get; init; }
+        /// <summary>How many rows to return; the FM27 Scout window keeps <see cref="ScoutEngine.MaxRows"/>.</summary>
+        public int Limit { get; init; } = ScoutEngine.MaxRows;
         public ScoutGoal Goal { get; init; } = ScoutGoal.Balanced;
         public IReadOnlySet<int>? OnlyIds { get; init; }
         /// <summary>When set, the search ranks by likeness to this player instead of role fit.</summary>
@@ -92,6 +104,10 @@ public sealed partial class MainWindow
         public bool Shortlisted { get; set; }
         public string Changes { get; set; } = "";
         public string BargainText => string.Join(" · ", Bargains);
+        /// <summary>The value of <see cref="ScoutCriteria.RankBy"/> for this row.</summary>
+        public double? Rank { get; set; }
+        /// <summary>The ordering key: <see cref="Rank"/> when ranking by it, else <see cref="Score"/>.</summary>
+        public double Order(ScoutCriteria c) => c.RankBy is null ? Score : Rank ?? double.MinValue;
     }
 
     internal sealed record ScoutResult(IReadOnlyList<ScoutRow> Rows, int Matched, double? SquadBest);
@@ -297,6 +313,11 @@ public sealed partial class MainWindow
                 if (Stat(p, key) is not { } v) return false;
                 if (IsLowerBetter(key) ? v > min : v < min) return false;
             }
+            foreach (var (key, lo, hi) in c.Ranges)
+            {
+                if (Stat(p, key) is not { } v || v < lo || v > hi) return false;
+            }
+            if ((c.TransferListedOnly || c.LoanListedOnly) && (p.Club is null || p.Contract is null)) return false;
             return true;
         }
 
@@ -348,6 +369,8 @@ public sealed partial class MainWindow
             if (c.ReleaseClauseOnly && row.Contract?.ReleaseFee is null) return false;
             if (c.MaxReleaseClause > 0 && (row.Contract?.ReleaseFee is not { } fee || fee > c.MaxReleaseClause)) return false;
             if (c.BargainsOnly && !IsBargain(row)) return false;
+            if (c.TransferListedOnly && row.Contract?.Transfer is not (TransferListing.Listed or TransferListing.ByRequest)) return false;
+            if (c.LoanListedOnly && row.Contract?.Loan is not LoanListing.Listed) return false;
             return true;
         }
 
@@ -361,7 +384,7 @@ public sealed partial class MainWindow
             string AgreedText(PlayerRecord p) =>
                 agreed.TryGetValue(p.Id!.Value, out var move) ? move : p.PendingContractAddress != 0 ? "Yeni sözleşme üzerinde anlaşmış" : "";
             var matched = all.Where(p => Matches(p, c, today, myClub, gender)).GroupBy(p => p.Id).Select(g => g.First())
-                .Where(p => !c.HideAgreed || AgreedText(p).Length == 0).ToList();
+                .Where(p => !c.HideAgreed || AgreedText(p).Length == 0).Where(p => c.Extra is null || c.Extra(p)).ToList();
             ct.ThrowIfCancellationRequested();
             var index = new PriceIndex(all);
             var scored = matched.AsParallel().WithCancellation(ct).Select(p =>
@@ -380,13 +403,20 @@ public sealed partial class MainWindow
                 return row;
             }).ToList();
 
-            bool needsContracts = c.ReleaseClauseOnly || c.MaxReleaseClause > 0 || c.BargainsOnly;
+            void RankAll(IEnumerable<ScoutRow> list)
+            {
+                if (c.RankBy is not { } rankBy) return;
+                foreach (var row in list) { ct.ThrowIfCancellationRequested(); row.Rank = rankBy(row); }
+            }
+
+            bool needsContracts = c.ReleaseClauseOnly || c.MaxReleaseClause > 0 || c.BargainsOnly || c.TransferListedOnly || c.LoanListedOnly;
             List<ScoutRow> rows;
             if (needsContracts)
             {
                 foreach (var row in scored) { ct.ThrowIfCancellationRequested(); ReadContract(row, contracts); }
                 scored.AsParallel().WithCancellation(ct).ForAll(row => Appraise(row, c, index));
-                rows = scored.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Score).Take(MaxRows).ToList();
+                RankAll(scored);
+                rows = scored.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Order(c)).Take(c.Limit).ToList();
             }
             else
             {
@@ -397,12 +427,14 @@ public sealed partial class MainWindow
                     row.ValueScore = ValueScore(row.Price, row.Player.Club is null, c.MaxValue);
                     row.Score = Recommend(row.Fit, row.Potential, row.ValueScore, c.Goal);
                 }
+                RankAll(scored);
                 // A known asking price over the limit rules the player out here; the clause filter finds those with a cheaper clause.
                 rows = scored.Where(r => c.MaxValue <= 0 || r.Price is not { } known || known <= c.MaxValue)
-                    .OrderByDescending(r => r.Score).Take(MaxRows * 2).ToList();
+                    .OrderByDescending(r => r.Order(c)).Take(c.Limit * 2).ToList();
                 foreach (var row in rows) { ct.ThrowIfCancellationRequested(); ReadContract(row, contracts); }
                 rows.AsParallel().WithCancellation(ct).ForAll(row => Appraise(row, c, index));
-                rows = rows.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Score).Take(MaxRows).ToList();
+                RankAll(rows);
+                rows = rows.Where(r => PassesPriceFilters(r, c)).OrderByDescending(r => r.Order(c)).Take(c.Limit).ToList();
             }
 
             double? squadBest = null;
