@@ -38,6 +38,9 @@ public sealed partial class MainWindow
         public bool HideMine = true, HideLoaned = true, HideAgreed = true;
         public List<ScoutRule> Rules = [];
         public int Sort, MinMinutes;
+        /// <summary>Column the user clicked to sort by (-1: none) and its direction.</summary>
+        public int Column = -1;
+        public bool Ascending = true;
         public int? SelectedId;
     }
 
@@ -150,6 +153,12 @@ public sealed partial class MainWindow
         // Season statistics (all competitive games), read once per player while the page is open; null = no games this season.
         var statsReader = session.PlayerStats;
         var statsCache = new Dictionary<ulong, PlayerSeasonStats?>();
+        bool fillingList = false;
+        var nameOrder = new Dictionary<ulong, int>();
+        {
+            int n = 0;
+            foreach (var p in all.OrderBy(p => p.DisplayName, StringComparer.Create(Loc.FormatCulture, true))) nameOrder.TryAdd(p.Address, n++);
+        }
         PlayerSeasonStats? StatsOf(PlayerRecord p)
         {
             if (!statsReader.Available) return null;
@@ -308,22 +317,55 @@ public sealed partial class MainWindow
         // ---- results ----
         const string Cols = "44,2*,40,58,42,42,1.2*,72,72,48,86,44,1.3*,46";
         TextBlock? scoreHeader = null;
+        string[] titles = ["", "Oyuncu", "Yaş", "Mevki", "CA", "PA", "En iyi rol", "Değer", "İstenen", "Biter", "Maç·Gol·Ast", "Ort.", "Durum", "Puan"];
+        var headerTexts = new TextBlock[titles.Length];
+        void PaintHeader()
+        {
+            for (int i = 0; i < titles.Length; i++)
+            {
+                if (headerTexts[i] is not { } t) continue;
+                string title = i == 13 && st.Column != 13 ? st.Sort switch { 1 => "Ort.", 2 => "Gol", 3 => "Asist", 4 => "G+A/90", 5 => "Dakika", 6 => "xG", _ => "Puan" } : titles[i];
+                t.Text = st.Column == i ? title + (st.Ascending ? " ▲" : " ▼") : title;
+                t.Foreground = st.Column == i ? UiKit.Brush("#C4B5FD") : Muted;
+            }
+        }
         Grid HeaderRow()
         {
             var g = new Grid { ColumnDefinitions = new ColumnDefinitions(Cols), Margin = new Thickness(12, 0, 12, 6) };
-            string[] titles = ["", "Oyuncu", "Yaş", "Mevki", "CA", "PA", "En iyi rol", "Değer", "İstenen", "Biter", "Maç·Gol·Ast", "Ort.", "Durum", "Puan"];
             for (int i = 0; i < titles.Length; i++)
             {
                 var t = HomeText(titles[i], 11, Muted, FontWeight.SemiBold);
-                if (i is 7 or 8 or 11 or 13) t.HorizontalAlignment = HorizontalAlignment.Right;
-                t.Margin = new Thickness(0, 0, 8, 0);
+                headerTexts[i] = t;
                 if (i == 13) scoreHeader = t;
-                Grid.SetColumn(t, i);
-                g.Children.Add(t);
+                bool right = i is 7 or 8 or 11 or 13;
+                Control cell = t;
+                if (i is not (0 or 12))
+                {
+                    int column = i;
+                    var b = new Button
+                    {
+                        Content = t, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), Height = 22,
+                        HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                    };
+                    ToolTip.SetTip(b, "Sıralamak için tıkla; ikinci tıklama yönü çevirir");
+                    b.Click += (_, _) =>
+                    {
+                        if (st.Column == column) st.Ascending = !st.Ascending;
+                        else { st.Column = column; st.Ascending = true; }
+                        PaintHeader();
+                        search();
+                    };
+                    cell = b;
+                }
+                else if (right) t.HorizontalAlignment = HorizontalAlignment.Right;
+                cell.Margin = new Thickness(0, 0, 8, 0);
+                Grid.SetColumn(cell, i);
+                g.Children.Add(cell);
             }
             return g;
         }
-        var list = new StackPanel { Spacing = 2 };
+        var list = new ListBox { Background = Brushes.Transparent, SelectionMode = SelectionMode.Single };
+        var rowIndex = new Dictionary<ScoutRow, int>();
         var resultTitle = HomeText("", 13.5, null, FontWeight.SemiBold);
         var sortBox = new ComboBox
         {
@@ -341,7 +383,8 @@ public sealed partial class MainWindow
         DockPanel.SetDock(headerRow, Dock.Top);
         resultBody.Children.Add(resultHead);
         resultBody.Children.Add(headerRow);
-        resultBody.Children.Add(new ScrollViewer { Content = list, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+        resultBody.Children.Add(list);
         var resultCard = HomeCard(resultBody, 6, 14);
 
         // ---- profile ----
@@ -520,7 +563,6 @@ public sealed partial class MainWindow
             profileHost.Child = dock;
         }
 
-        Border? selectedRow = null;
         Control Row(ScoutRow r, int index)
         {
             var p = r.Player;
@@ -551,19 +593,10 @@ public sealed partial class MainWindow
             Put(HomeText(season is { Appearances: > 0 } ? $"{season.Appearances} · {season.Goals} · {season.Assists}" : "—", 12, season is { Appearances: > 0 } ? null : Muted), 10);
             Put(HomeText(season?.AverageRating is { } avg ? avg.ToString("0.00", CultureInfo.InvariantCulture) : "—", 12.5, season?.AverageRating is >= 7.2 ? UiKit.Brush("#86EFAC") : season?.AverageRating is null ? Muted : null, FontWeight.SemiBold), 11, true);
             Put(tagPanel, 12);
-            Put(HomeText(r.Rank is { } rank && sortBox.SelectedIndex > 0 ? (Math.Abs(rank - Math.Round(rank)) < 0.001 ? $"{rank:0}" : rank.ToString("0.00", CultureInfo.InvariantCulture)) : $"{r.Score:0}", 13, r.Bargains.Count > 0 && r.Agreed.Length == 0 && !r.OnLoan ? UiKit.Brush("#86EFAC") : null, FontWeight.Bold), 13, true);
+            Put(HomeText(r.Rank is { } rank && sortBox.SelectedIndex > 0 && st.Column < 0 ? (Math.Abs(rank - Math.Round(rank)) < 0.001 ? $"{rank:0}" : rank.ToString("0.00", CultureInfo.InvariantCulture)) : $"{r.Score:0}", 13, r.Bargains.Count > 0 && r.Agreed.Length == 0 && !r.OnLoan ? UiKit.Brush("#86EFAC") : null, FontWeight.Bold), 13, true);
             var frame = new Border { CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 6), Background = index % 2 == 1 ? UiKit.Brush("#05FFFFFF") : Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Child = g };
             ToolTip.SetTip(frame, r.Bargains.Count > 0 ? string.Join("\n", r.Bargains) : null);
-            var click = HomeClickable(frame, () =>
-            {
-                if (selectedRow is not null) { selectedRow.Background = UiKit.Brush("#00FFFFFF"); selectedRow.BorderBrush = Brushes.Transparent; }
-                frame.Background = UiKit.Brush("#337C3AED");
-                frame.BorderBrush = UiKit.Brush("#73A78BFA");
-                selectedRow = frame;
-                ShowProfile(r);
-            });
-            if (p.Id == st.SelectedId) { frame.Background = UiKit.Brush("#337C3AED"); frame.BorderBrush = UiKit.Brush("#73A78BFA"); selectedRow = frame; }
-            return click;
+            return frame;
         }
 
         ScoutCriteria Criteria()
@@ -582,18 +615,50 @@ public sealed partial class MainWindow
             st.Sort = Math.Max(0, sortBox.SelectedIndex);
             int minimumMinutes = st.MinMinutes;
             int sort = st.Sort;
-            Func<PlayerRecord, double?>? rankBy = sort switch
+            Func<ScoutRow, double?>? rankBy = sort switch
             {
-                1 => p => StatsOf(p) is { AverageRating: { } a } s1 && s1.Minutes >= Math.Max(minimumMinutes, 270) ? a : null,
-                2 => p => StatsOf(p)?.Goals,
-                3 => p => StatsOf(p)?.Assists,
-                4 => p => StatsOf(p) is { } s4 && s4.Minutes >= Math.Max(minimumMinutes, 450) ? s4.Per90(s4.Goals + s4.Assists) : null,
-                5 => p => StatsOf(p)?.Minutes,
-                6 => p => StatsOf(p)?.ExpectedGoals,
+                1 => r => StatsOf(r.Player) is { AverageRating: { } a } s1 && s1.Minutes >= Math.Max(minimumMinutes, 270) ? a : null,
+                2 => r => StatsOf(r.Player)?.Goals,
+                3 => r => StatsOf(r.Player)?.Assists,
+                4 => r => StatsOf(r.Player) is { } s4 && s4.Minutes >= Math.Max(minimumMinutes, 450) ? s4.Per90(s4.Goals + s4.Assists) : null,
+                5 => r => StatsOf(r.Player)?.Minutes,
+                6 => r => StatsOf(r.Player)?.ExpectedGoals,
                 _ => null,
             };
+            // A clicked column wins over the drop-down; ascending is done by ranking the negative value (unknown values stay last).
+            if (st.Column >= 0)
+            {
+                Func<ScoutRow, double?> key = st.Column switch
+                {
+                    1 => r => nameOrder.TryGetValue(r.Player.Address, out int n) ? n : null,
+                    2 => r => r.Age,
+                    3 => r => (int)BestPosition(r.Player),
+                    4 => r => r.Player.CurrentAbility,
+                    5 => r => r.Player.PotentialAbility > 0 ? r.Player.PotentialAbility : null,
+                    6 => r => r.Fit,
+                    7 => r => r.Value,
+                    8 => r => r.Price,
+                    9 => r => r.Player.Club is null ? null : r.Player.Contract?.Expires?.DayNumber,
+                    10 => r => StatsOf(r.Player) is { Appearances: > 0 } sg ? sg.Goals * 1000 + sg.Assists : null,
+                    11 => r => StatsOf(r.Player)?.AverageRating,
+                    _ => r => r.Score,
+                };
+                bool up = st.Ascending;
+                rankBy = r => key(r) is { } v ? (up ? -v : v) : null;
+            }
+            bool loose = st.Tab == ScoutTab.Shortlist || st.Name.Length > 0;
+            if (loose)
+                return new ScoutCriteria
+                {
+                    RankBy = rankBy, Limit = 600, Name = st.Name, MinAge = 0, MaxAge = 99, ExcludeClub = false, HideLoaned = false, HideAgreed = false,
+                    BargainsOnly = st.Tab == ScoutTab.Bargains && st.Name.Length == 0,
+                    TransferListedOnly = st.Tab == ScoutTab.TransferList, LoanListedOnly = st.Tab == ScoutTab.LoanList,
+                    Expiry = st.Tab == ScoutTab.Expiring ? ScoutExpiry.SixMonths : st.Tab == ScoutTab.Free ? ScoutExpiry.FreeOnly : ScoutExpiry.Any,
+                    OnlyIds = st.Tab == ScoutTab.Shortlist ? shortlist.ToHashSet() : null, MinFamiliarity = 0, Goal = ScoutGoal.Balanced,
+                };
             return new ScoutCriteria
             {
+                Limit = 600,
                 Extra = minimumMinutes > 0 ? p => StatsOf(p) is { } sm && sm.Minutes >= minimumMinutes : null,
                 RankBy = rankBy,
                 Name = st.Name,
@@ -626,19 +691,22 @@ public sealed partial class MainWindow
                 var ids = shortlist.ToHashSet();
                 var result = await Task.Run(() => ScoutEngine.Run(all, criteria, today, criteria.ExcludeClub ? myClub : null, myGender, ids, ReadScoutContract, agreed, cts.Token), cts.Token);
                 if (cts.IsCancellationRequested) return;
-                if (scoreHeader is not null)
-                    scoreHeader.Text = st.Sort switch { 1 => "Ort.", 2 => "Gol", 3 => "Asist", 4 => "G+A/90", 5 => "Dakika", 6 => "xG", _ => "Puan" };
-                list.Children.Clear();
-                selectedRow = null;
-                var rows = result.Rows.Take(200).ToList();
-                for (int i = 0; i < rows.Count; i++) list.Children.Add(Row(rows[i], i));
+                PaintHeader();
+                var rows = result.Rows.ToList();
+                rowIndex.Clear();
+                for (int i = 0; i < rows.Count; i++) rowIndex[rows[i]] = i;
+                fillingList = true;
+                list.ItemsSource = rows;
+                var pickRow = rows.FirstOrDefault(r => r.Player.Id == st.SelectedId) ?? rows.FirstOrDefault();
+                list.SelectedItem = pickRow;
+                fillingList = false;
                 string tabName = tabDefs.First(t => t.Tab == st.Tab).Text.Split(" · ")[0];
                 resultTitle.Text = $"{tabName}: {result.Matched:N0} oyuncu";
                 status.Text = rows.Count == 0
                     ? "Bu şartlara uyan oyuncu yok; yaş, fiyat ya da özellik sınırlarını genişlet."
-                    : $"en iyi {rows.Count} gösteriliyor · " + (criteria.RankBy is null ? "puan: %55 rol uyumu, %30 potansiyel, %15 fiyat" : "istatistiğe göre sıralı (bu sezon, resmi maçlar)");
-                var pick = rows.FirstOrDefault(r => r.Player.Id == st.SelectedId) ?? rows.FirstOrDefault();
-                if (pick is not null) ShowProfile(pick);
+                    : (rows.Count < result.Matched ? $"ilk {rows.Count} gösteriliyor · " : "") + (st.Column >= 0 ? $"{titles[st.Column]} sütununa göre sıralı" : criteria.RankBy is null ? "puan: %55 rol uyumu, %30 potansiyel, %15 fiyat" : "istatistiğe göre sıralı (bu sezon, resmi maçlar)")
+                      + (st.Name.Length > 0 ? " · ad aramasında diğer filtreler uygulanmaz" : st.Tab == ScoutTab.Shortlist ? " · kısa listede filtreler uygulanmaz" : "");
+                if (pickRow is not null) ShowProfile(pickRow);
                 else profileHost.Child = HomeText("Listeden bir oyuncu seç.", 13, Muted);
             }
             catch (OperationCanceledException) { }
@@ -657,7 +725,9 @@ public sealed partial class MainWindow
         }
         PaintTabs();
         apply.Click += (_, _) => search();
-        sortBox.SelectionChanged += (_, _) => search();
+        sortBox.SelectionChanged += (_, _) => { st.Column = -1; search(); };
+        list.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<ScoutRow>((r, _) => r is null ? new Border() : Row(r, rowIndex.TryGetValue(r, out int i) ? i : 0));
+        list.SelectionChanged += (_, _) => { if (!fillingList && list.SelectedItem is ScoutRow r) ShowProfile(r); };
         nameBox.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) search(); };
         reset.Click += (_, _) =>
         {
