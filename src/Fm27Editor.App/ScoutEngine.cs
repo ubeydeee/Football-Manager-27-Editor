@@ -47,8 +47,8 @@ public sealed partial class MainWindow
         public Func<PlayerRecord, bool>? Extra { get; init; }
         /// <summary>When set, rows are ranked by this value (null last) instead of the recommendation score; evaluated on one thread.</summary>
         public Func<ScoutRow, double?>? RankBy { get; init; }
-        /// <summary>How many rows to return; the FM27 Scout window keeps <see cref="MaxRows"/>.</summary>
-        public int Limit { get; init; } = MaxRows;
+        /// <summary>How many rows to return; the FM27 Scout window keeps <see cref="ScoutEngine.MaxRows"/>.</summary>
+        public int Limit { get; init; } = ScoutEngine.MaxRows;
         public ScoutGoal Goal { get; init; } = ScoutGoal.Balanced;
         public IReadOnlySet<int>? OnlyIds { get; init; }
         /// <summary>When set, the search ranks by likeness to this player instead of role fit.</summary>
